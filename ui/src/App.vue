@@ -74,10 +74,6 @@ const assignedClients = computed(() => {
   return groups
 })
 const sourceIndex = computed(() => new Map(sources.value.map((source, index) => [source.tag.trim(), index])))
-const editingUsers = computed(() => {
-  if (editor.value?.kind !== 'source' || editor.value.index < 0) return []
-  return assignedClients.value.get(sources.value[editor.value.index].tag.trim()) || []
-})
 const isEditing = computed(() =>
   ['client', 'source', 'settings', 'file', 'registerFile'].includes(editor.value?.kind),
 )
@@ -245,14 +241,19 @@ function open(kind, index = -1, copy = false) {
       draft: client,
       title: copy ? 'Копия клиента' : index < 0 ? 'Новый клиент' : client.tag,
     }
-  } else if (kind === 'source')
+  } else if (kind === 'source') {
+    const source = sources.value[index]
+    const tag = source?.tag.trim()
     editor.value = {
       kind,
       index,
-      draft: clone(sources.value[index] || {}),
-      title: index < 0 ? 'Новая общая подписка' : sources.value[index].tag,
+      draft: {
+        source: clone(source || {}),
+        assigned: clients.value.map((client) => Boolean(client.subscriptions?.includes(tag))),
+      },
+      title: source?.tag || 'Новая общая подписка',
     }
-  else if (kind === 'settings')
+  } else if (kind === 'settings')
     editor.value = {
       kind,
       title: 'Сервер',
@@ -411,22 +412,30 @@ function saveItem(field, value) {
     error.value = 'Клиент с таким именем уже существует.'
     return
   }
-  if (i < 0) {
-    save(
-      config.value[field]
+  const patch =
+    i >= 0
+      ? changes(list[i], value, '/' + field + '/' + i)
+      : config.value[field]
         ? [{ op: 'add', path: '/' + field + '/-', value }]
-        : [{ op: 'add', path: '/' + field, value: [value] }],
-    )
-    return
-  }
-  const patch = changes(list[i], value, '/' + field + '/' + i)
-  if (field === 'subscriptions' && list[i].tag !== value.tag) {
-    clients.value.forEach((client, j) =>
-      (client.subscriptions || []).forEach((sub, k) => {
-        if (sub === list[i].tag.trim())
-          patch.push({ op: 'replace', path: '/templates/' + j + '/subscriptions/' + k, value: value.tag })
-      }),
-    )
+        : [{ op: 'add', path: '/' + field, value: [value] }]
+  if (field === 'subscriptions') {
+    const oldTag = list[i]?.tag.trim()
+    clients.value.forEach((client, index) => {
+      const path = '/templates/' + index + '/subscriptions'
+      const position = client.subscriptions?.indexOf(oldTag) ?? -1
+      const assigned = editor.value.draft.assigned[index]
+      if (position >= 0) {
+        if (!assigned) patch.push({ op: 'remove', path: path + '/' + position })
+        else if (value.tag !== oldTag)
+          patch.push({ op: 'replace', path: path + '/' + position, value: value.tag })
+      } else if (assigned) {
+        patch.push(
+          client.subscriptions
+            ? { op: 'add', path: path + '/-', value: value.tag }
+            : { op: 'add', path, value: [value.tag] },
+        )
+      }
+    })
   }
   save(patch)
 }
@@ -461,7 +470,7 @@ function submitEditor() {
       )
     saveItem('templates', client)
   } else if (kind === 'source') {
-    saveItem('subscriptions', cleanSource(draft))
+    saveItem('subscriptions', cleanSource(draft.source))
   } else {
     save(
       settingsKeys.flatMap((k) => changes(config.value[k], draft[k] === '' ? undefined : draft[k], '/' + k)),
@@ -762,14 +771,11 @@ function submitEditor() {
           </template>
           <section v-else-if="editor.kind === 'source'" class="panel edit-section">
             <h2>Источник подписки</h2>
-            <p v-if="editor.index >= 0" class="hint">
-              {{
-                editingUsers.length
-                  ? 'Подключена у клиентов: ' + editingUsers.map((c) => c.name).join(', ')
-                  : 'Пока не подключена ни у одного клиента.'
-              }}
-            </p>
-            <SourceEditor :source="editor.draft" />
+            <SourceEditor
+              :source="editor.draft.source"
+              :clients="clients"
+              :assigned="editor.draft.assigned"
+            />
           </section>
         </fieldset>
       </div>

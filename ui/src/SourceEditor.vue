@@ -3,7 +3,20 @@ import { computed, ref } from 'vue'
 import { ChevronDown, SlidersHorizontal } from '@lucide/vue'
 import Filters from './Filters.vue'
 import { filterLabels } from './config'
-const props = defineProps({ source: Object, client: Object, personal: Boolean })
+const props = defineProps({
+  source: Object,
+  client: Object,
+  personal: Boolean,
+  clients: Array,
+  assigned: Array,
+})
+const clientQuery = ref('')
+const visibleClients = computed(() => {
+  const query = clientQuery.value.trim().toLowerCase()
+  return (props.clients || [])
+    .map((client, index) => ({ client, index }))
+    .filter(({ client }) => [client.tag, client.path].some((value) => value.toLowerCase().includes(query)))
+})
 const showFilters = ref(false)
 const labels = computed(() => filterLabels(props.source))
 </script>
@@ -46,6 +59,27 @@ const labels = computed(() => filterLabels(props.source))
         Добавлять флаги стран к названиям узлов
       </label>
     </div>
+    <section v-if="!personal" class="fields" aria-label="Клиенты подписки">
+      <div class="section-head">
+        <h3>Клиенты</h3>
+        <span class="count">{{ assigned.filter(Boolean).length }} / {{ clients.length }}</span>
+      </div>
+      <input
+        v-if="clients.length > 6"
+        v-model="clientQuery"
+        aria-label="Поиск клиента"
+        placeholder="Найти клиента"
+      />
+      <div class="assignment-list">
+        <label v-for="{ client: item, index } in visibleClients" :key="index" class="assignment">
+          <input type="checkbox" v-model="assigned[index]" />
+          <span
+            >{{ item.tag }}<small>{{ item.path }}</small></span
+          >
+        </label>
+        <p v-if="!visibleClients.length" class="hint">Совпадений нет.</p>
+      </div>
+    </section>
     <div class="filter-block">
       <div class="section-head">
         <h3>
