@@ -188,8 +188,8 @@ func writeTemplateFixture(t *testing.T) string {
 	path := filepath.Join(t.TempDir(), "template.json")
 	content := []byte(`{
   "outbounds": [
-    {"tag": "direct", "type": "direct",}, // default route
-  ],
+    {"tag": "direct", "type": "direct"}
+  ]
 }
 `)
 

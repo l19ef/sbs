@@ -2,7 +2,7 @@
 
 CLI tool for generating sing-box configurations from templates with subscription support.
 
-The host config, sing-box templates, and token files accept `//` line comments, `/* ... */` block comments, and a trailing comma after the last array element or object member. This works with the existing `.json` filenames. Generated configs and HTTP responses use standard JSON.
+The host config and token files accept `//` line comments, `/* ... */` block comments, and a trailing comma after the last array element or object member. This works with the existing `.json` filenames. Sing-box templates, generated configs and HTTP responses use standard JSON.
 
 ## Installation
 
@@ -94,12 +94,17 @@ ssh -N -L 127.0.0.1:8888:127.0.0.1:8888 user@server
 
 The editor has no login. Anyone with access to this loopback port can read client URLs and change the configuration. Its API and assets are served only on the editor port.
 
-- In **Клиенты**, add or duplicate a client, select shared subscriptions, edit personal subscriptions and copy the effective client URL. A duplicate inherits the template and subscriptions and gets its own token. Clients with automatic tokens are identified by tag, so renaming one changes its URL unless you migrate its token first.
-- In **Подписки**, create a shared source once and select it for multiple clients. Changes to a shared source apply to all its clients. Renaming it also updates references in the host config. Update named references in external template files separately.
-- Open **Исключения** on a shared or personal source to load the feed, search for individual proxies, or exclude whole protocols and countries. Checked boxes mean **exclude**. The remaining node count combines all filters, including case-sensitive substring rules. The two-letter country prefix follows the same rule as `emojify` and also works when emoji tags are off.
+Each console section and editor has a bookmarkable URL. For example, `/#/subscriptions` opens the shared subscriptions list and `/#/clients?client=Alice` opens Alice’s editor. Reloading opens the saved configuration for the same selection. The browser’s Back and Forward buttons navigate between selections.
+
+- In **Клиенты**, use the pencil, name or avatar to open the client dialog, or add or duplicate a client. Select shared subscriptions and edit personal sources and their filters in that dialog. **Сохранить клиента** applies the whole draft in one save. The link button in the list copies the effective client URL. A duplicate inherits the template and subscriptions and gets its own token. Clients with automatic tokens are identified by tag, so renaming one changes its URL unless you migrate its token first.
+- In **Подписки**, use the pencil to edit a shared source in a dialog, or create one and select it for multiple clients. The list shows the clients using each source and its exclusion rules. Changes to a shared source apply to all its clients. Renaming it also updates references in the host config. Update named references in external template files separately.
+- Under **Исключения** on a shared or personal source, choose **Настроить** to load the feed, search for individual proxies, or exclude whole protocols, countries, or individual US cities. Checked boxes mean **exclude**. The remaining node count combines all filters, including case-sensitive substring rules. The country filter reads a leading flag (such as 🇺🇸) or uppercase country code (such as `US-`) from each node name, even when `emojify` is off.
+- In **Шаблоны**, use the pencil to open a shared file in a dialog with JSON syntax highlighting and line numbers. The editor lists all clients using it, including paths that resolve to the same symlink target. **Форматировать** indents the JSON draft. **Сохранить шаблон** writes the file atomically and takes effect on the next client request. The console checks the JSON object and local outbound/subscription structure without downloading subscriptions. A conflicting file edit requires reloading the template.
 - In **Сервер**, edit the public port and TLS paths. CLI overrides still take precedence.
 
-Saving validates the host configuration, preserves HuJSON comments on untouched fields and atomically replaces the config file. The service user needs write access to the config directory to save edits. If validation or replacement fails, the editor shows the error and the public server keeps the previous configuration. A stale browser edit is rejected if the file changed. The editor manages the host config. Sing-box template contents are edited in their own files.
+Saving validates the host configuration, preserves HuJSON comments on untouched fields and atomically replaces the config file. The service user needs write access to the config directory to save edits. If validation or replacement fails, the editor shows the error and the public server keeps the previous configuration. A stale browser edit is rejected if the file changed. Template files are saved in their own directories, which must also be writable to edit them.
+
+Client `path` values continue to work directly and are relative to the service working directory unless absolute. The template list includes those paths automatically. To keep additional templates available before assigning them to clients, add them in **Шаблоны** or set the optional host config field `"template_files": ["templates/shared.json", "templates/mobile.json"]`. Adding a path opens the existing file or offers an initial template for a new file in an existing directory. New template files use `.json`. Removing an unused path from the list keeps the file on disk. A client's path field suggests known paths and also accepts a path entered manually.
 
 The compiled Vue interface, icons and fonts ship in the Go binary. Building or running sbs uses the checked-in assets. After changing the front end, rebuild the assets from the UI sources:
 
@@ -205,10 +210,17 @@ Outbounds can also be defined inline using a `link` field:
 | `emojify` | bool | Add country flag emojis to tags |
 | `exclude` | string[] | Substrings to exclude by tag |
 | `exclude_protocols` | string[] | Protocol types to exclude |
-| `exclude_countries` | string[] | Country prefixes to exclude (e.g. `["FR","GB"]`, with `UK` treated as `GB`) |
+| `exclude_countries` | string[] | Country codes to exclude by leading flag or country code (e.g. `["FR","GB"]`, with `UK` treated as `GB`) |
+| `exclude_cities` | string[] | US city IDs from node names, e.g. `["us-nyc","us-lv"]` |
 | `exclude_nodes` | string[] | Exact source-entry IDs selected in the editor. IDs survive feed reordering. A changed source entry can get a new ID. |
 | `encoding` | string | `auto` (default), `plain`, or `base64` |
 | `format` | string | `auto` (default), `uri`, or `clash` |
+
+#### US city filters
+
+The console groups US nodes by the **naming convention used in Xeovo feeds**. For a node already identified as US by its leading flag or country code, SBS looks for a token starting with `us-<code>-` at the start of the name or after whitespace. The code is two or three ASCII letters, matched case-insensitively. For example, `🇺🇸 xeo us-nyc-GlobalCDN1` belongs to `us-nyc`. Both URI and Clash subscriptions use the node name for this lookup.
+
+The console displays `us-slc` as Солт-Лейк-Сити, `us-nyc` as Нью-Йорк and `us-lv` as Лас-Вегас. Other matching codes appear as IDs. Hosts and IP addresses are not used to infer a location. A US node without a matching city token can still be excluded with the **США** checkbox. Selecting **США** covers every US node; clearing it restores the individual city selections.
 
 #### Emoji tags
 
@@ -219,6 +231,7 @@ With `"emojify": true`, country codes are converted to flag emojis:
 | US / Trojan | 🇺🇸 US / Trojan |
 | JP-Tokyo | 🇯🇵 JP-Tokyo |
 | DE Germany | 🇩🇪 DE Germany |
+| 🇺🇸 xeo us-slc | 🇺🇸 xeo us-slc |
 
 ### Supported protocols
 
@@ -234,4 +247,4 @@ With `"emojify": true`, country codes are converted to flag emojis:
 ### Supported subscription formats
 
 - **URI** — newline-separated protocol links, optionally base64-encoded
-- **Clash YAML** — `proxies:` list (group sections are ignored)
+- **Clash YAML** — a document with a `proxies:` list or a top-level list of proxy definitions. A `type: select` group references nodes by name. SBS imports the connection settings from the proxy definitions, including `reality-opts` for VLESS over TCP. Both URI and Clash subscriptions can be base64-encoded.

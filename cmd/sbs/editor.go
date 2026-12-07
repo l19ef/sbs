@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"embed"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,9 +38,11 @@ type editor struct {
 }
 
 type editRequest struct {
-	revision string
-	patch    []byte
-	result   chan editResult
+	templatePath string
+	content      []byte
+	revision     string
+	patch        []byte
+	result       chan editResult
 }
 
 type editResult struct {
@@ -53,9 +57,26 @@ func newEditor(path string, ctx context.Context, server *configServer, hostname 
 
 func revision(data []byte) string { return fmt.Sprintf(`"%x"`, sha256.Sum256(data)) }
 
+const consoleCSP = "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; object-src 'none'"
+
+func consoleIndex(w http.ResponseWriter, r *http.Request) {
+	index, err := editorFiles.ReadFile("web/index.html")
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	var random [16]byte
+	rand.Read(random[:])
+	nonce := base64.StdEncoding.EncodeToString(random[:])
+	w.Header().Set("Content-Security-Policy", consoleCSP+"; style-src 'self' 'nonce-"+nonce+"'")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Write(bytes.ReplaceAll(index, []byte("SBS_STYLE_NONCE"), []byte(nonce)))
+}
+
 func (e *editor) handler() http.Handler {
 	mux := http.NewServeMux()
 	assets, _ := fs.Sub(editorFiles, "web")
+	mux.HandleFunc("GET /{$}", consoleIndex)
 	mux.Handle("GET /", http.FileServer(http.FS(assets)))
 	mux.HandleFunc("GET /api/config", func(w http.ResponseWriter, r *http.Request) {
 		data, err := os.ReadFile(e.path)
@@ -65,13 +86,17 @@ func (e *editor) handler() http.Handler {
 		}
 		sendDocument(w, data)
 	})
+	mux.HandleFunc("GET /api/templates", e.listTemplates)
+	mux.HandleFunc("GET /api/template", e.readTemplate)
+	mux.HandleFunc("POST /api/template/format", formatTemplate)
+	mux.HandleFunc("POST /api/template", e.writeTemplate)
 	mux.HandleFunc("GET /api/client-url", e.clientURL)
 	mux.HandleFunc("PATCH /api/config", e.patch)
 	mux.HandleFunc("POST /api/preview", e.preview)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; object-src 'none'")
+		w.Header().Set("Content-Security-Policy", consoleCSP)
 		host := r.Host
 		if h, _, err := net.SplitHostPort(host); err == nil {
 			host = h
@@ -126,7 +151,12 @@ func (e *editor) patch(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 413)
 		return
 	}
-	req := editRequest{revision: r.Header.Get("If-Match"), patch: patch, result: make(chan editResult, 1)}
+	e.submit(w, r, editRequest{patch: patch})
+}
+
+func (e *editor) submit(w http.ResponseWriter, r *http.Request, req editRequest) {
+	req.revision = r.Header.Get("If-Match")
+	req.result = make(chan editResult, 1)
 	select {
 	case e.edits <- req:
 	case <-r.Context().Done():
@@ -141,6 +171,10 @@ func (e *editor) patch(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, reply.err.Error(), reply.status)
 			return
 		}
+		if req.templatePath != "" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		sendDocument(w, reply.data)
 	case <-r.Context().Done():
 	case <-e.ctx.Done():
@@ -151,6 +185,9 @@ func (e *editor) patch(w http.ResponseWriter, r *http.Request) {
 var errEditConflict = errors.New("Файл изменился. Обновите страницу перед сохранением.")
 
 func (s *configServer) saveEdit(path, hostname string, overrides HostConfig, req editRequest) editResult {
+	if req.templatePath != "" {
+		return s.saveTemplate(path, req)
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return editResult{err: err, status: 500}

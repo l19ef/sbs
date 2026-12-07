@@ -10,6 +10,23 @@ export default defineConfig({
       generateBundle() {
         const packages = [
           'vue/LICENSE',
+          'vue-router/LICENSE',
+          ...[
+            '@codemirror/commands',
+            '@codemirror/lang-json',
+            '@codemirror/language',
+            '@codemirror/state',
+            '@codemirror/streamparser',
+            '@codemirror/view',
+            '@lezer/common',
+            '@lezer/highlight',
+            '@lezer/json',
+            '@lezer/lr',
+            '@marijn/find-cluster-break',
+            'crelt',
+            'style-mod',
+            'w3c-keyname',
+          ].map((name) => name + '/LICENSE'),
           '@lucide/vue/LICENSE',
           '@fontsource-variable/inter/LICENSE',
           'country-flag-emoji-polyfill/LICENSE.md',

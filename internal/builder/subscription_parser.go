@@ -1,6 +1,7 @@
 package builder
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -8,9 +9,14 @@ import (
 	"log"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 var countryPrefixPattern = regexp.MustCompile(`^([A-Z]{2})(?:$|[^A-Za-z])`)
+
+// Xeovo-style node names contain a location token such as "us-slc-global1".
+var usCityPattern = regexp.MustCompile(`(?i)(?:^|[[:space:]])(us-[a-z]{2,3})-`)
+var uriLinePattern = regexp.MustCompile(`(?m)^[ \t]*[a-zA-Z][a-zA-Z0-9+.-]*://`)
 var errNoValidSubscriptionNodes = errors.New("no valid subscription nodes found")
 
 func parseSubscriptionContent(data []byte, tagPrefix string, options BuildOptions) ([]Outbound, error) {
@@ -27,71 +33,51 @@ func parseSourceContent(data []byte, tagPrefix string, options BuildOptions) ([]
 		format = "auto"
 	}
 
-	switch format {
-	case "uri":
-		return parseURIContent(data, tagPrefix, options)
-	case "clash":
-		return parseClashContent(data, tagPrefix)
-	case "auto":
-		outbounds, err := parseURIContent(data, tagPrefix, options)
-		if err == nil {
-			return outbounds, nil
-		}
-		if !errors.Is(err, errNoValidSubscriptionNodes) {
-			return nil, err
-		}
-
-		clashOutbounds, clashErr := parseClashContent(data, tagPrefix)
-		if clashErr == nil {
-			return clashOutbounds, nil
-		}
-		return nil, err
-	default:
+	if format != "auto" && format != "uri" && format != "clash" {
 		return nil, fmt.Errorf("unsupported format %q (expected auto, uri, or clash)", options.Format)
 	}
-}
 
-func parseURIContent(data []byte, tagPrefix string, options BuildOptions) ([]Outbound, error) {
-	encoding := strings.ToLower(strings.TrimSpace(options.Encoding))
-	if encoding == "" {
-		encoding = "auto"
-	}
-
-	plainText := normalizeSubscriptionText(string(data))
-
-	switch encoding {
-	case "plain":
-		return parseSubscriptionText(plainText, tagPrefix, options)
+	// Decode the envelope before detecting the format. A base64 subscription
+	// can contain a complete Clash document, including its proxy groups.
+	switch encoding := strings.ToLower(strings.TrimSpace(options.Encoding)); encoding {
 	case "base64":
 		decoded, err := decodeBase64(data)
 		if err != nil {
 			return nil, fmt.Errorf("decode base64 subscription: %w", err)
 		}
-		return parseSubscriptionText(normalizeSubscriptionText(string(decoded)), tagPrefix, options)
-	case "auto":
-		outbounds, err := parseSubscriptionText(plainText, tagPrefix, options)
-		if err == nil {
-			return outbounds, nil
+		data = decoded
+	case "", "auto":
+		if bytes.IndexByte(data, ':') < 0 {
+			if decoded, err := decodeBase64(data); err == nil && utf8.Valid(decoded) {
+				data = decoded
+			}
 		}
-		if !errors.Is(err, errNoValidSubscriptionNodes) {
-			return nil, err
-		}
-
-		decoded, decodeErr := decodeBase64(data)
-		if decodeErr != nil {
-			return nil, err
-		}
-		return parseSubscriptionText(normalizeSubscriptionText(string(decoded)), tagPrefix, options)
+	case "plain":
 	default:
-		return nil, fmt.Errorf("unsupported encoding %q (expected auto, plain, or base64)", options.Encoding)
+		return nil, fmt.Errorf("unsupported encoding %q (expected auto, plain, or base64)", encoding)
 	}
+
+	list, err := clashProxyList(data)
+	if err == nil {
+		if format == "uri" {
+			return nil, fmt.Errorf("subscription contains Clash YAML; select format clash or auto")
+		}
+		return parseClashProxies(list, tagPrefix)
+	}
+	if format == "clash" || errors.Is(err, errClashGroupsOnly) {
+		return nil, err
+	}
+	text := normalizeSubscriptionText(string(data))
+	if !uriLinePattern.MatchString(text) {
+		if format == "uri" {
+			return nil, fmt.Errorf("expected URI links; for Clash YAML select format clash or auto")
+		}
+		return nil, err
+	}
+	return parseSubscriptionText(text, tagPrefix)
 }
 
-func parseSubscriptionText(text, tagPrefix string, options BuildOptions) ([]Outbound, error) {
-	if text == "" {
-		return nil, fmt.Errorf("subscription is empty")
-	}
-
+func parseSubscriptionText(text, tagPrefix string) ([]Outbound, error) {
 	lines := strings.Split(text, "\n")
 	outbounds := make([]Outbound, 0, len(lines))
 
@@ -107,7 +93,10 @@ func parseSubscriptionText(text, tagPrefix string, options BuildOptions) ([]Outb
 			continue
 		}
 		if !recognized {
-			log.Printf("[%s] line %d: unknown protocol: %q", tagPrefix, index+1, truncateForLog(line, 50))
+			if uriLinePattern.MatchString(line) {
+				scheme, _, _ := strings.Cut(line, "://")
+				log.Printf("[%s] line %d: unknown protocol: %q", tagPrefix, index+1, scheme)
+			}
 			continue
 		}
 		outbound.sourceID = nodeID([]byte(line))
@@ -183,14 +172,6 @@ func fallbackTag(prefix, protocol string, index int) string {
 	return fmt.Sprintf("%s-%s-%d", prefix, protocol, index+1)
 }
 
-func truncateForLog(s string, maxLen int) string {
-	r := []rune(s)
-	if len(r) <= maxLen {
-		return s
-	}
-	return string(r[:maxLen]) + "..."
-}
-
 func postProcessOutbounds(outbounds []Outbound, options BuildOptions) []Outbound {
 	filtered := dedupeOutbounds(outbounds)
 	filtered = filterOutbounds(filtered, options)
@@ -250,19 +231,23 @@ func normalizedSet(values []string, normalize func(string) string) map[string]bo
 }
 
 func filterOutbounds(outbounds []Outbound, options BuildOptions) []Outbound {
-	if len(options.ExcludePatterns) == 0 && len(options.ExcludeProtocols) == 0 && len(options.ExcludeCountries) == 0 && len(options.ExcludeNodes) == 0 {
+	if len(options.ExcludePatterns) == 0 && len(options.ExcludeProtocols) == 0 && len(options.ExcludeCountries) == 0 && len(options.ExcludeCities) == 0 && len(options.ExcludeNodes) == 0 {
 		return outbounds
 	}
 
 	excludedProtocols := normalizedSet(options.ExcludeProtocols, strings.ToLower)
 	excludedCountries := normalizedSet(options.ExcludeCountries, normalizeCountry)
+	excludedCities := normalizedSet(options.ExcludeCities, strings.ToLower)
 	excludedNodes := normalizedSet(options.ExcludeNodes, strings.ToLower)
 	filtered := make([]Outbound, 0, len(outbounds))
 	for _, outbound := range outbounds {
 		tag := outbound.Tag
-		outboundType := outbound.Type
+		country := tagCountry(tag)
 
-		if excludedProtocols[strings.ToLower(outboundType)] || excludedNodes[outbound.sourceID] || excludedCountries[tagCountry(tag)] {
+		if excludedProtocols[strings.ToLower(outbound.Type)] || excludedNodes[outbound.sourceID] || excludedCountries[country] {
+			continue
+		}
+		if len(excludedCities) > 0 && excludedCities[tagCity(tag, country)] {
 			continue
 		}
 		if matchesAnyExcludePattern(tag, options.ExcludePatterns) {
@@ -327,6 +312,28 @@ func normalizeCountry(code string) string {
 }
 
 func tagCountry(tag string) string {
+	const regionalA, regionalZ = '🇦', '🇿'
+	first, n := utf8.DecodeRuneInString(tag)
+	if first >= regionalA && first <= regionalZ {
+		second, _ := utf8.DecodeRuneInString(tag[n:])
+		if second >= regionalA && second <= regionalZ {
+			return normalizeCountry(string([]rune{'A' + first - regionalA, 'A' + second - regionalA}))
+		}
+		return ""
+	}
+	return textCountryPrefix(tag)
+}
+
+func tagCity(tag, country string) string {
+	if country == "US" {
+		if match := usCityPattern.FindStringSubmatch(tag); match != nil {
+			return strings.ToLower(match[1])
+		}
+	}
+	return ""
+}
+
+func textCountryPrefix(tag string) string {
 	match := countryPrefixPattern.FindStringSubmatch(tag)
 	if match == nil {
 		return ""
@@ -335,7 +342,7 @@ func tagCountry(tag string) string {
 }
 
 func emojifyTag(tag string) (string, bool) {
-	flag, ok := countryCodeToFlag(tagCountry(tag))
+	flag, ok := countryCodeToFlag(textCountryPrefix(tag))
 	if !ok {
 		return "", false
 	}

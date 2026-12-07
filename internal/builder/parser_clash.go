@@ -2,33 +2,40 @@ package builder
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 )
 
-type clashSubscription struct {
-	Proxies []clashProxy `yaml:"proxies"`
+var errClashGroupsOnly = errors.New("Clash proxy groups reference nodes by name; the subscription must include proxy definitions in proxies")
+
+type clashRealityOptions struct {
+	PublicKey string `yaml:"public-key"`
+	ShortID   string `yaml:"short-id"`
 }
 
 type clashProxy struct {
-	Name       string                 `yaml:"name"`
-	Type       string                 `yaml:"type"`
-	Server     string                 `yaml:"server"`
-	Port       int                    `yaml:"port"`
-	Username   string                 `yaml:"username"`
-	Password   string                 `yaml:"password"`
-	Cipher     string                 `yaml:"cipher"`
-	UUID       string                 `yaml:"uuid"`
-	Network    string                 `yaml:"network"`
-	TLS        bool                   `yaml:"tls"`
-	SNI        string                 `yaml:"sni"`
-	ServerName string                 `yaml:"servername"`
-	WSPath     string                 `yaml:"ws-path"`
-	WSOpts     clashWSOptions         `yaml:"ws-opts"`
-	AlterID    int                    `yaml:"alterId"`
-	PluginOpts map[string]interface{} `yaml:"plugin-opts"`
+	Reality     *clashRealityOptions   `yaml:"reality-opts"`
+	Flow        string                 `yaml:"flow"`
+	Fingerprint string                 `yaml:"client-fingerprint"`
+	Name        string                 `yaml:"name"`
+	Type        string                 `yaml:"type"`
+	Server      string                 `yaml:"server"`
+	Port        int                    `yaml:"port"`
+	Username    string                 `yaml:"username"`
+	Password    string                 `yaml:"password"`
+	Cipher      string                 `yaml:"cipher"`
+	UUID        string                 `yaml:"uuid"`
+	Network     string                 `yaml:"network"`
+	TLS         bool                   `yaml:"tls"`
+	SNI         string                 `yaml:"sni"`
+	ServerName  string                 `yaml:"servername"`
+	WSPath      string                 `yaml:"ws-path"`
+	WSOpts      clashWSOptions         `yaml:"ws-opts"`
+	AlterID     int                    `yaml:"alterId"`
+	PluginOpts  map[string]interface{} `yaml:"plugin-opts"`
 }
 
 type clashWSOptions struct {
@@ -36,17 +43,46 @@ type clashWSOptions struct {
 	Headers map[string]string `yaml:"headers"`
 }
 
-func parseClashContent(data []byte, tagPrefix string) ([]Outbound, error) {
-	var doc clashSubscription
+// clashProxyList selects only proxy definitions, even if other sections contain
+// node names or URLs that resemble individual subscription links.
+func clashProxyList(data []byte) (*yaml.Node, error) {
+	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return nil, fmt.Errorf("parse clash yaml: %w", err)
 	}
-	if len(doc.Proxies) == 0 {
+	if len(doc.Content) == 0 {
 		return nil, errNoValidSubscriptionNodes
 	}
+	root := doc.Content[0]
+	switch root.Kind {
+	case yaml.SequenceNode:
+		return root, nil
+	case yaml.MappingNode:
+		var config struct {
+			Proxies yaml.Node `yaml:"proxies"`
+			Groups  yaml.Node `yaml:"proxy-groups"`
+			Type    string    `yaml:"type"`
+		}
+		if err := root.Decode(&config); err != nil {
+			return nil, fmt.Errorf("parse clash yaml: %w", err)
+		}
+		if config.Type == "select" || (config.Groups.Kind != 0 && config.Proxies.Kind == 0) {
+			return nil, errClashGroupsOnly
+		}
+		if config.Proxies.Kind != 0 {
+			return &config.Proxies, nil
+		}
+	}
+	return nil, errNoValidSubscriptionNodes
+}
 
-	outbounds := make([]Outbound, 0, len(doc.Proxies))
-	for index, proxy := range doc.Proxies {
+func parseClashProxies(list *yaml.Node, tagPrefix string) ([]Outbound, error) {
+	var proxies []clashProxy
+	if err := list.Decode(&proxies); err != nil {
+		return nil, fmt.Errorf("parse clash proxies: %w", err)
+	}
+	outbounds := make([]Outbound, 0, len(proxies))
+	for index, proxy := range proxies {
 		outbound, recognized, err := parseClashProxy(proxy, fallbackTag(tagPrefix, "clash", index))
 		if err != nil {
 			name := strings.TrimSpace(proxy.Name)
@@ -133,15 +169,22 @@ func parseClashProxy(proxy clashProxy, fallback string) (Outbound, bool, error) 
 			Server:         proxy.Server,
 			ServerPort:     proxy.Port,
 			UUID:           proxy.UUID,
+			Flow:           proxy.Flow,
 			PacketEncoding: "xudp",
 		}
-		if proxy.TLS || proxy.SNI != "" || proxy.ServerName != "" {
+		if proxy.Reality != nil || proxy.TLS || proxy.SNI != "" || proxy.ServerName != "" {
 			outbound.TLS = map[string]any{
 				"enabled":  true,
 				"insecure": false,
 			}
 			if serverName := firstNonEmpty(proxy.SNI, proxy.ServerName); serverName != "" {
 				outbound.TLS["server_name"] = serverName
+			}
+			if opts := proxy.Reality; opts != nil {
+				if opts.PublicKey == "" {
+					return Outbound{}, true, fmt.Errorf("VLESS REALITY requires a public-key")
+				}
+				setRealityTLS(outbound.TLS, opts.PublicKey, opts.ShortID, proxy.Fingerprint)
 			}
 		}
 		outbound.Transport = buildClashTransport(proxy)

@@ -1,7 +1,7 @@
 <script setup>
 import { ref, shallowRef, computed, watch } from 'vue'
 import { RefreshCw, Search, ChevronLeft, ChevronRight } from '@lucide/vue'
-import { request } from './config'
+import { city, country, request } from './config'
 const props = defineProps({ source: Object, client: Object })
 const nodes = shallowRef([])
 const loaded = ref(false),
@@ -11,22 +11,23 @@ const loaded = ref(false),
   page = ref(0),
   refresh = ref(0)
 const size = 40
-const names = new Intl.DisplayNames(['ru'], { type: 'region' })
-function country(code) {
-  if (!/^[A-Z]{2}$/.test(code)) return code
-  const flag = String.fromCodePoint(...[...code].map((c) => 127397 + c.charCodeAt(0)))
-  return flag + ' ' + (code === 'US' ? 'США' : names.of(code))
-}
 watch(
-  () => [props.source.url, props.source.format, props.source.encoding, props.source.tag, refresh.value],
-  async (_, __, cleanup) => {
+  [
+    () => props.source.url,
+    () => props.source.format,
+    () => props.source.encoding,
+    () => props.source.tag,
+    () => JSON.stringify(props.client),
+    refresh,
+  ],
+  async (current, previous, cleanup) => {
     const controller = new AbortController()
     cleanup(() => controller.abort())
     nodes.value = []
     loaded.value = false
     error.value = ''
     page.value = 0
-    if (!props.source.url) {
+    if (!props.source.url || (previous?.length && current.at(-1) === previous.at(-1))) {
       loading.value = false
       return
     }
@@ -59,7 +60,7 @@ const normalize = (key, value) => {
 }
 const rules = computed(() =>
   Object.fromEntries(
-    ['exclude_protocols', 'exclude_countries', 'exclude_nodes'].map((key) => [
+    ['exclude_protocols', 'exclude_countries', 'exclude_cities', 'exclude_nodes'].map((key) => [
       key,
       new Set((props.source[key] || []).map((v) => normalize(key, v))),
     ]),
@@ -73,6 +74,7 @@ function toggle(key, value) {
 const facets = computed(() =>
   [
     { title: 'Страны', field: 'country', key: 'exclude_countries', label: country },
+    { title: 'Города США', field: 'city', key: 'exclude_cities', label: city },
     { title: 'Протоколы', field: 'protocol', key: 'exclude_protocols', label: (x) => x },
   ].map((group) => {
     const counts = new Map([...rules.value[group.key]].map((v) => [v, 0]))
@@ -84,11 +86,13 @@ const facets = computed(() =>
     }
   }),
 )
+const allUS = computed(() => rules.value.exclude_countries.has('US'))
 const patterns = computed(() => (props.source.exclude || []).map((s) => s.trim()).filter(Boolean))
 function excluded(n) {
   return (
     rules.value.exclude_protocols.has(n.protocol) ||
     rules.value.exclude_countries.has(n.country) ||
+    rules.value.exclude_cities.has(n.city) ||
     rules.value.exclude_nodes.has(n.id) ||
     patterns.value.some((p) => n.tag.includes(p))
   )
@@ -123,7 +127,7 @@ const missing = computed(() => {
     <h3>Узлы подписки</h3>
     <button type="button" class="quiet" :disabled="loading || !source.url" @click="refresh++">
       <RefreshCw />
-      Обновить
+      {{ loaded ? 'Обновить' : 'Загрузить узлы' }}
     </button>
   </div>
   <p v-if="loading" role="status">Загружаем узлы…</p>
@@ -134,13 +138,18 @@ const missing = computed(() => {
     <b>{{ nodes.length - excludedCount }}</b>
     из {{ nodes.length }} · Исключено {{ excludedCount }}
   </p>
-  <p v-if="loaded" class="hint">Отметьте страны, протоколы или отдельные узлы, которые нужно исключить.</p>
+  <p v-if="loaded" class="hint">Отметьте страны, города, протоколы или отдельные узлы, которые нужно исключить.</p>
   <div v-for="group in facets" :key="group.key">
     <template v-if="group.options.length">
       <h4>{{ group.title }}</h4>
       <div class="choices">
         <label v-for="[value, count] in group.options" :key="value" class="choice">
-          <input type="checkbox" :checked="rules[group.key].has(value)" @change="toggle(group.key, value)" />
+          <input
+            type="checkbox"
+            :disabled="group.field === 'city' && allUS"
+            :checked="rules[group.key].has(value) || (group.field === 'city' && allUS)"
+            @change="toggle(group.key, value)"
+          />
           {{ group.label(value) }}
           <small>{{ count }}</small>
         </label>
@@ -184,7 +193,7 @@ const missing = computed(() => {
       </button>
     </div>
   </template>
-  <details v-if="missing.length && !loading">
+  <details v-if="missing.length && loaded">
     <summary>Сохранённые исключения вне списка · {{ missing.length }}</summary>
     <label v-for="id in missing" :key="id" class="choice">
       <input type="checkbox" checked @change="toggle('exclude_nodes', id)" />

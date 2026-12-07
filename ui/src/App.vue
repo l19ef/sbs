@@ -1,5 +1,6 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import {
   Layers3,
   UsersRound,
@@ -11,7 +12,6 @@ import {
   Copy,
   Pencil,
   Trash2,
-  Monitor,
   FileJson2,
   Check,
   PanelLeft,
@@ -21,14 +21,20 @@ import {
 import ClientEditor from './ClientEditor.vue'
 import SourceEditor from './SourceEditor.vue'
 import Modal from './Modal.vue'
-import { changes, clone, endpoint, request } from './config'
+import EditorActions from './EditorActions.vue'
+import TemplateList from './TemplateList.vue'
+import TemplateEditor from './TemplateEditor.vue'
+import { changes, cleanSource, clone, endpoint, filterLabels, request, subscriptionName } from './config'
 const sections = [
   { key: 'clients', name: 'Клиенты', icon: UsersRound },
   { key: 'sources', name: 'Подписки', icon: Radio },
+  { key: 'files', name: 'Шаблоны', icon: FileJson2 },
   { key: 'settings', name: 'Сервер', icon: Settings2 },
 ]
-const section = ref('clients'),
-  config = ref(null),
+const router = useRouter()
+const route = useRoute()
+const section = computed(() => route.name)
+const config = ref(null),
   revision = ref(''),
   query = ref(''),
   editor = ref(null),
@@ -37,18 +43,78 @@ const section = ref('clients'),
   loadError = ref(''),
   message = ref(''),
   nav = ref(false)
+const files = ref([])
+const filesError = ref('')
+const templatePaths = computed(() => [
+  ...new Set(
+    [...(config.value?.template_files || []), ...clients.value.map((c) => c.path)].map((path) => path.trim()),
+  ),
+])
+async function refreshFiles() {
+  try {
+    files.value = await (await request('/api/templates')).json()
+    filesError.value = ''
+  } catch (e) {
+    filesError.value = e.message
+  }
+}
 const clients = computed(() => config.value?.templates || [])
 const sources = computed(() => config.value?.subscriptions || [])
 const current = computed(() => sections.find((item) => item.key === section.value))
 const onClients = computed(() => section.value === 'clients')
-const uses = (tag) => clients.value.filter((c) => c.subscriptions?.includes(tag.trim())).length
-const itemName = (s) => (typeof s === 'string' ? s : s.tag || endpoint(s.url))
+const assignedClients = computed(() => {
+  const groups = new Map()
+  clients.value.forEach((client, index) => {
+    for (const tag of client.subscriptions || []) {
+      if (typeof tag !== 'string') continue
+      if (!groups.has(tag)) groups.set(tag, [])
+      groups.get(tag).push({ name: client.tag, index })
+    }
+  })
+  return groups
+})
+const sourceIndex = computed(() => new Map(sources.value.map((source, index) => [source.tag.trim(), index])))
+const editingUsers = computed(() => {
+  if (editor.value?.kind !== 'source' || editor.value.index < 0) return []
+  return assignedClients.value.get(sources.value[editor.value.index].tag.trim()) || []
+})
+const isEditing = computed(() =>
+  ['client', 'source', 'settings', 'file', 'registerFile'].includes(editor.value?.kind),
+)
+const dirty = computed(() => isEditing.value && JSON.stringify(editor.value.draft) !== editor.value.initial)
+const hasPendingChanges = computed(
+  () =>
+    dirty.value ||
+    (editor.value?.returnTo && JSON.stringify(editor.value.returnTo.draft) !== editor.value.returnTo.initial),
+)
+const editingSettings = computed(() => editor.value?.kind === 'settings')
+const editingDialog = computed(() => isEditing.value && !editingSettings.value)
+const heading = ref(null)
+function focusHeading() {
+  nextTick(() => {
+    heading.value?.focus({ preventScroll: true })
+    window.scrollTo(0, 0)
+  })
+}
+function warnOnUnload(event) {
+  if (hasPendingChanges.value) {
+    event.preventDefault()
+    event.returnValue = ''
+  }
+}
+onMounted(() => window.addEventListener('beforeunload', warnOnUnload))
+onBeforeUnmount(() => window.removeEventListener('beforeunload', warnOnUnload))
 const rows = computed(() =>
   (onClients.value ? clients.value : sources.value)
-    .map((item, i) => ({ item, i }))
+    .map((item, i) => ({
+      item,
+      i,
+      users: assignedClients.value.get(item.tag.trim()) || [],
+      filters: onClients.value ? [] : filterLabels(item),
+    }))
     .filter(({ item }) => {
       const parts = onClients.value
-        ? [item.tag, item.path, ...(item.subscriptions || []).map(itemName)]
+        ? [item.tag, item.path, ...(item.subscriptions || []).map(subscriptionName)]
         : [item.tag, endpoint(item.url)]
       return parts.join(' ').toLowerCase().includes(query.value.toLowerCase().trim())
     }),
@@ -59,11 +125,91 @@ const settingsLabels = {
   tls_cert: 'TLS-сертификат',
   tls_key: 'Закрытый ключ TLS',
 }
-function navigate(key) {
-  section.value = key
-  query.value = ''
-  nav.value = false
+// Older configs can use the same tag for clients with distinct explicit tokens.
+const clientsByTag = computed(() => {
+  const groups = new Map()
+  clients.value.forEach((client, index) => {
+    const tag = client.tag.trim()
+    if (!groups.has(tag)) groups.set(tag, [])
+    groups.get(tag).push(index)
+  })
+  return groups
+})
+function itemLink(kind, index = -1, copy = false) {
+  if (index < 0) return { name: section.value, query: { new: kind } }
+  const list = kind === 'client' ? clients.value : sources.value
+  const tag = list[index].tag.trim()
+  const key = copy ? 'copy' : kind
+  const params = { [key]: tag }
+  const matches = kind === 'client' ? clientsByTag.value.get(tag) : undefined
+  if (matches?.length > 1) params.occurrence = matches.indexOf(index) + 1
+  return { name: section.value, query: params }
 }
+function fileLink(path, fromClient = false) {
+  return { name: section.value, query: { ...(fromClient ? route.query : {}), file: path } }
+}
+function parentLocation(location) {
+  const { file, ...query } = location.query
+  return router.resolve({ name: location.name, query: file !== undefined ? query : {} })
+}
+
+let acceptedDestination
+const removeGuard = router.beforeEach((to, from) => {
+  if (acceptedDestination === to.fullPath) {
+    acceptedDestination = undefined
+    return true
+  }
+  if (busy.value) return false
+  if (to.query.file && editor.value?.kind === 'client' && parentLocation(to).fullPath === from.fullPath)
+    return true
+  const returningToParent = editor.value?.returnTo && parentLocation(from).fullPath === to.fullPath
+  return (
+    !(returningToParent ? dirty.value : hasPendingChanges.value) ||
+    window.confirm('Выйти без сохранения изменений?')
+  )
+})
+onBeforeUnmount(removeGuard)
+
+function restorePage() {
+  nav.value = false
+  error.value = ''
+  if (!config.value) return
+  const params = route.query
+  const parentPath = parentLocation(route).fullPath
+  const previous = editor.value
+  const key = ['client', 'source', 'copy'].find((name) => Object.hasOwn(params, name))
+  if (previous?.returnTo?.location === route.fullPath) {
+    editor.value = previous.returnTo
+    return
+  }
+  if (params.file && previous?.kind === 'client' && previous.location === parentPath) {
+    readFile(params.file, previous)
+    return
+  }
+  editor.value = null
+  if (section.value === 'settings') open('settings')
+  else if (key) {
+    const index =
+      key === 'source'
+        ? sourceIndex.value.get(params.source)
+        : clientsByTag.value.get(params[key])?.[Number(params.occurrence ?? 1) - 1]
+    if (index === undefined) {
+      showMessage(key === 'source' ? 'Подписка не найдена' : 'Клиент не найден')
+      router.replace({ name: section.value })
+      return
+    }
+    open(key === 'source' ? 'source' : 'client', index, key === 'copy')
+  } else if (params.new === 'file') registerFile()
+  else if (params.new === 'client' || params.new === 'source') open(params.new)
+  if (editor.value) editor.value.location = params.file ? parentPath : route.fullPath
+  if (typeof params.file === 'string') readFile(params.file, editor.value)
+  else if (!editor.value) focusHeading()
+}
+watch(() => route.fullPath, restorePage)
+watch(section, (key) => {
+  query.value = ''
+  if (key === 'files' && config.value) refreshFiles()
+})
 async function read(response) {
   const doc = await response.json()
   config.value = doc
@@ -73,12 +219,15 @@ async function load() {
   try {
     await read(await request('/api/config'))
     loadError.value = ''
+    restorePage()
+    await refreshFiles()
   } catch (e) {
     loadError.value = e.message
   }
 }
 onMounted(load)
 function open(kind, index = -1, copy = false) {
+  if (busy.value) return
   error.value = ''
   if (kind === 'client') {
     const client = index < 0 ? { tag: '', path: clients.value[0]?.path || '' } : clone(clients.value[index])
@@ -93,22 +242,141 @@ function open(kind, index = -1, copy = false) {
     editor.value = {
       kind,
       index: copy ? -1 : index,
-      client,
-      title: copy ? 'Копия клиента' : index < 0 ? 'Новый клиент' : 'Редактировать клиента',
+      draft: client,
+      title: copy ? 'Копия клиента' : index < 0 ? 'Новый клиент' : client.tag,
     }
   } else if (kind === 'source')
     editor.value = {
       kind,
       index,
-      source: sources.value[index] || {},
-      title: index < 0 ? 'Новая общая подписка' : 'Редактировать подписку',
+      draft: clone(sources.value[index] || {}),
+      title: index < 0 ? 'Новая общая подписка' : sources.value[index].tag,
     }
   else if (kind === 'settings')
-    editor.value = { kind, data: Object.fromEntries(settingsKeys.map((k) => [k, config.value[k]])) }
+    editor.value = {
+      kind,
+      title: 'Сервер',
+      draft: Object.fromEntries(settingsKeys.map((k) => [k, config.value[k]])),
+    }
   else editor.value = { kind, index }
+  if (isEditing.value) {
+    editor.value.initial = JSON.stringify(editor.value.draft)
+    if (editingSettings.value) focusHeading()
+  }
+}
+const newTemplate =
+  '{\n  "outbounds": [\n    { "type": "selector", "tag": "proxy", "subscriptions": ["*"] }\n  ]\n}\n'
+
+async function readFile(path, returnTo = null) {
+  error.value = ''
+  editor.value = {
+    kind: 'file',
+    title: 'Редактировать шаблон',
+    path,
+    draft: { text: '' },
+    initial: JSON.stringify({ text: '' }),
+    returnTo,
+  }
+  const entry = editor.value
+  try {
+    const response = await request('/api/template?' + new URLSearchParams({ path }))
+    const file = await response.json()
+    if (editor.value !== entry) return
+    entry.draft.text = file.exists ? file.text : newTemplate
+    entry.initial = JSON.stringify(entry.draft)
+    entry.revision = response.headers.get('ETag')
+    entry.file = file
+  } catch (e) {
+    if (editor.value === entry) {
+      error.value = e.message
+      entry.failed = true
+    }
+  }
+}
+
+function registerFile() {
+  error.value = ''
+  editor.value = {
+    kind: 'registerFile',
+    title: 'Добавить шаблон',
+    draft: { path: '' },
+    initial: JSON.stringify({ path: '' }),
+  }
+}
+
+async function submitFile() {
+  if (busy.value) return
+  const entry = editor.value
+  if (entry.kind === 'registerFile') {
+    const path = entry.draft.path.trim()
+    if (!path) {
+      error.value = 'Укажите путь к файлу.'
+      return
+    }
+    if (!templatePaths.value.includes(path)) {
+      const field = config.value.template_files
+      const ok = await save(
+        [
+          field
+            ? { op: 'add', path: '/template_files/-', value: path }
+            : { op: 'add', path: '/template_files', value: [path] },
+        ],
+        false,
+      )
+      if (!ok) return
+    }
+    const target = fileLink(path)
+    acceptedDestination = router.resolve(target).fullPath
+    await router.replace(target)
+    return
+  }
+  if (!entry.file) return
+  busy.value = true
+  error.value = ''
+  try {
+    await request('/api/template?' + new URLSearchParams({ path: entry.path }), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'If-Match': entry.revision },
+      body: JSON.stringify(entry.draft),
+    })
+    finishEdit()
+    showMessage('Шаблон сохранён')
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    busy.value = false
+  }
+}
+
+function removeFile(file) {
+  const registered = new Set(file.registered)
+  const patch = []
+  config.value.template_files?.forEach((path, index) => {
+    if (registered.has(path.trim())) patch.unshift({ op: 'remove', path: '/template_files/' + index })
+  })
+  save(patch)
+}
+
+function finishEdit() {
+  if (editingSettings.value) open('settings')
+  else if (editingDialog.value) {
+    const parent = parentLocation(route)
+    acceptedDestination = parent.fullPath
+    if (router.options.history.state.back === parent.fullPath) router.back()
+    else router.replace(parent)
+  } else editor.value = null
+  error.value = ''
+}
+function dismissEditor() {
+  if (!busy.value && (!dirty.value || window.confirm('Закрыть без сохранения изменений?'))) finishEdit()
 }
 let timer
-async function save(patch) {
+function showMessage(text) {
+  message.value = text
+  clearTimeout(timer)
+  timer = setTimeout(() => (message.value = ''), 3000)
+}
+async function save(patch, closeEditor = true) {
   if (busy.value) return
   busy.value = true
   error.value = ''
@@ -121,10 +389,11 @@ async function save(patch) {
           body: JSON.stringify(patch),
         }),
       )
-    editor.value = null
-    message.value = 'Изменения сохранены'
-    clearTimeout(timer)
-    timer = setTimeout(() => (message.value = ''), 3000)
+    await refreshFiles()
+    busy.value = false
+    if (closeEditor) finishEdit()
+    showMessage('Изменения сохранены')
+    return true
   } catch (e) {
     error.value = e.message
   } finally {
@@ -178,11 +447,26 @@ async function copyURL(index, tag) {
     loadError.value = e.message
   }
 }
-function saveSettings() {
-  const patch = settingsKeys.flatMap((k) =>
-    changes(config.value[k], editor.value.data[k] === '' ? undefined : editor.value.data[k], '/' + k),
-  )
-  save(patch)
+function submitEditor() {
+  const { kind, draft } = editor.value
+  if (kind === 'file' || kind === 'registerFile') return submitFile()
+  if (kind === 'client') {
+    const client = clone(draft)
+    client.tag = client.tag.trim()
+    client.path = client.path.trim()
+    if (!client.token?.trim()) delete client.token
+    if (client.subscriptions)
+      client.subscriptions = client.subscriptions.map((source) =>
+        typeof source === 'string' ? source : cleanSource(source),
+      )
+    saveItem('templates', client)
+  } else if (kind === 'source') {
+    saveItem('subscriptions', cleanSource(draft))
+  } else {
+    save(
+      settingsKeys.flatMap((k) => changes(config.value[k], draft[k] === '' ? undefined : draft[k], '/' + k)),
+    )
+  }
 }
 </script>
 <template>
@@ -193,18 +477,19 @@ function saveSettings() {
         <b>sbs</b>
       </div>
       <nav aria-label="Основная навигация">
-        <button
+        <RouterLink
           v-for="s in sections"
           :key="s.key"
           :class="{ active: section === s.key }"
-          @click="navigate(s.key)"
+          :to="{ name: s.key }"
+          @click="nav = false"
         >
           <component :is="s.icon" />
           {{ s.name }}
           <span v-if="config && s.key !== 'settings'">
-            {{ s.key === 'clients' ? clients.length : sources.length }}
+            {{ s.key === 'clients' ? clients.length : s.key === 'files' ? files.length : sources.length }}
           </span>
-        </button>
+        </RouterLink>
       </nav>
       <div class="local">
         <i />
@@ -222,24 +507,26 @@ function saveSettings() {
       <div class="content">
         <div class="heading">
           <div>
-            <h1>{{ current.name }}</h1>
-            <p>
+            <h1 tabindex="-1" ref="heading">{{ current.name }}</h1>
+            <p v-if="!editingSettings">
               {{
                 onClients
                   ? 'Шаблоны и подписки для каждого клиента.'
-                  : section === 'sources'
-                    ? 'Общие источники прокси для ваших клиентов.'
-                    : 'Параметры публичного сервера конфигураций.'
+                  : section === 'files'
+                    ? 'Общие JSON-шаблоны для генерации конфигов клиентов.'
+                    : 'Общие источники прокси для ваших клиентов.'
               }}
             </p>
           </div>
           <button
-            v-if="config"
+            v-if="config && !editingSettings && section !== 'settings'"
             class="primary"
-            @click="open(onClients ? 'client' : section === 'sources' ? 'source' : 'settings')"
+            @click="router.push(itemLink(section === 'files' ? 'file' : onClients ? 'client' : 'source'))"
           >
-            <component :is="section === 'settings' ? Pencil : Plus" />
-            {{ onClients ? 'Добавить клиента' : section === 'sources' ? 'Добавить подписку' : 'Изменить' }}
+            <Plus />
+            {{
+              onClients ? 'Добавить клиента' : section === 'files' ? 'Добавить шаблон' : 'Добавить подписку'
+            }}
           </button>
         </div>
         <div v-if="loadError" class="error" role="alert">
@@ -247,19 +534,51 @@ function saveSettings() {
           <button @click="load">Обновить</button>
         </div>
         <p v-else-if="!config">Загружаем конфигурацию…</p>
-        <section v-else-if="section === 'settings'" class="panel settings">
-          <h2>
-            <Monitor />
-            Настройки сервера
-          </h2>
-          <dl>
-            <template v-for="k in settingsKeys" :key="k">
-              <dt>{{ settingsLabels[k] }}</dt>
-              <dd>{{ config[k] ?? 'Из параметров запуска' }}</dd>
-            </template>
-          </dl>
-          <p class="hint">Параметры запуска sbs имеют приоритет над значениями файла.</p>
-        </section>
+        <form v-else-if="editingSettings" class="edit-page" @submit.prevent="submitEditor">
+          <fieldset :disabled="busy" class="edit-content">
+            <section class="panel edit-section">
+              <h2>Параметры сервера</h2>
+              <div class="fields">
+                <label v-for="k in settingsKeys" :key="k">
+                  {{ settingsLabels[k] }}
+                  <input
+                    v-model="editor.draft[k]"
+                    :type="k === 'port' ? 'number' : 'text'"
+                    min="0"
+                    max="65535"
+                  />
+                </label>
+              </div>
+            </section>
+          </fieldset>
+          <EditorActions
+            :busy="busy"
+            :dirty="dirty"
+            :error="error"
+            :cancel-disabled="!dirty"
+            :save-disabled="!dirty"
+            @cancel="finishEdit"
+          >
+            Сохранить
+          </EditorActions>
+        </form>
+        <template v-else-if="section === 'files'">
+          <div v-if="filesError" class="error" role="alert">
+            {{ filesError }}
+            <button @click="refreshFiles">Обновить</button>
+          </div>
+          <TemplateList
+            v-else
+            :files="files"
+            :file-link="fileLink"
+            @remove="
+              (file) => {
+                error = ''
+                editor = { kind: 'removeFile', file }
+              }
+            "
+          />
+        </template>
         <section v-else class="panel">
           <div class="list-tools">
             <h2>
@@ -286,9 +605,9 @@ function saveSettings() {
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="{ item, i } in rows" :key="i">
+                <tr v-for="{ item, i, users, filters } in rows" :key="i">
                   <td>
-                    <button class="name-button" @click="open(onClients ? 'client' : 'source', i)">
+                    <RouterLink class="name-button" :to="itemLink(onClients ? 'client' : 'source', i)">
                       <span class="avatar" :class="'tone' + (i % 4)">
                         <template v-if="onClients">{{ [...item.tag][0]?.toUpperCase() }}</template>
                         <Radio v-else />
@@ -297,37 +616,66 @@ function saveSettings() {
                         {{ item.tag }}
                         <small v-if="!onClients">{{ endpoint(item.url) }}</small>
                       </span>
-                    </button>
+                    </RouterLink>
                   </td>
                   <td v-if="onClients">
                     <div class="chips">
-                      <span v-for="(s, j) in (item.subscriptions || []).slice(0, 3)" :key="j" class="chip">
-                        <Link2 v-if="typeof s === 'string'" />
-                        {{ itemName(s) }}
-                      </span>
+                      <template v-for="(s, j) in (item.subscriptions || []).slice(0, 3)" :key="j">
+                        <button
+                          v-if="typeof s === 'string' && sourceIndex.has(s)"
+                          class="chip"
+                          @click="router.push(itemLink('source', sourceIndex.get(s)))"
+                        >
+                          <Link2 />
+                          {{ s }}
+                        </button>
+                        <span v-else class="chip">{{ subscriptionName(s) }}</span>
+                      </template>
                       <small v-if="item.subscriptions?.length > 3">
                         +{{ item.subscriptions.length - 3 }}
                       </small>
                       <span v-if="!item.subscriptions?.length" class="muted">—</span>
                     </div>
                   </td>
-                  <td v-else>{{ uses(item.tag) }}</td>
+                  <td v-else>
+                    <div class="chips">
+                      <button
+                        v-for="c in users.slice(0, 3)"
+                        :key="c.index"
+                        class="chip client-chip"
+                        @click="router.push(itemLink('client', c.index))"
+                      >
+                        {{ c.name }}
+                      </button>
+                      <small v-if="users.length > 3">+{{ users.length - 3 }}</small>
+                      <span v-if="!users.length" class="muted">—</span>
+                    </div>
+                  </td>
                   <td v-if="onClients">
-                    <span class="path">
+                    <button class="chip path" @click="router.push(fileLink(item.path.trim()))">
                       <FileJson2 />
                       {{ item.path }}
-                    </span>
+                    </button>
                   </td>
                   <td v-else>
-                    {{
-                      ['exclude', 'exclude_nodes', 'exclude_protocols', 'exclude_countries'].reduce(
-                        (n, k) => n + (item[k]?.length || 0),
-                        0,
-                      )
-                    }}
+                    <div class="chips">
+                      <span v-for="(label, j) in filters.slice(0, 3)" :key="j" class="chip">
+                        {{ label }}
+                      </span>
+                      <small v-if="filters.length > 3">+{{ filters.length - 3 }}</small>
+                      <span v-if="!filters.length" class="muted">—</span>
+                    </div>
                   </td>
                   <td>
                     <div class="actions">
+                      <button
+                        class="icon"
+                        :title="onClients ? 'Редактировать клиента' : 'Редактировать подписку'"
+                        :aria-label="onClients ? 'Редактировать клиента' : 'Редактировать подписку'"
+                        @click="router.push(itemLink(onClients ? 'client' : 'source', i))"
+                      >
+                        <Pencil />
+                      </button>
                       <button
                         v-if="onClients"
                         class="icon"
@@ -342,25 +690,17 @@ function saveSettings() {
                         class="icon"
                         title="Копировать клиента"
                         aria-label="Копировать клиента"
-                        @click="open('client', i, true)"
+                        @click="router.push(itemLink('client', i, true))"
                       >
                         <Copy />
                       </button>
                       <button
                         class="icon"
-                        title="Редактировать"
-                        aria-label="Редактировать"
-                        @click="open(onClients ? 'client' : 'source', i)"
-                      >
-                        <Pencil />
-                      </button>
-                      <button
-                        class="icon"
-                        :disabled="onClients ? clients.length === 1 : uses(item.tag) > 0"
+                        :disabled="onClients ? clients.length === 1 : users.length > 0"
                         :title="
                           onClients && clients.length === 1
                             ? 'Нужен хотя бы один клиент'
-                            : !onClients && uses(item.tag)
+                            : !onClients && users.length
                               ? 'Сначала отключите подписку у клиентов'
                               : 'Удалить'
                         "
@@ -382,36 +722,76 @@ function saveSettings() {
       </div>
     </main>
   </div>
-  <ClientEditor
-    v-if="editor?.kind === 'client'"
-    v-bind="editor"
-    :shared="sources"
+  <Modal
+    v-if="editingDialog"
+    :key="editor.kind"
+    class="entity-dialog"
+    :title="editor.title"
     :busy="busy"
-    :error="error"
-    @close="editor = null"
-    @save="saveItem('templates', $event)"
-  />
-  <SourceEditor
-    v-if="editor?.kind === 'source'"
-    v-bind="editor"
-    :busy="busy"
-    :error="error"
-    @close="editor = null"
-    @save="saveItem('subscriptions', $event)"
-  />
-  <Modal v-if="editor?.kind === 'settings'" title="Настройки сервера" :busy="busy" @close="editor = null">
-    <form @submit.prevent="saveSettings">
-      <div class="dialog-body">
-        <label v-for="k in settingsKeys" :key="k">
-          {{ settingsLabels[k] }}
-          <input v-model="editor.data[k]" :type="k === 'port' ? 'number' : 'text'" min="0" max="65535" />
-        </label>
-        <p v-if="error" class="error" role="alert">{{ error }}</p>
+    @close="dismissEditor"
+  >
+    <form class="entity-form" @submit.prevent="submitEditor">
+      <div class="editor-scroll" :inert="busy">
+        <fieldset :disabled="busy" class="edit-content">
+          <ClientEditor
+            v-if="editor.kind === 'client'"
+            :client="editor.draft"
+            :shared="sources"
+            :paths="templatePaths"
+            @edit-template="router.push(fileLink($event, true))"
+          />
+          <section v-else-if="editor.kind === 'registerFile'" class="panel edit-section">
+            <label>
+              Путь к файлу
+              <input v-model="editor.draft.path" required placeholder="templates/shared.json" />
+            </label>
+            <p class="hint">
+              Укажите существующий файл или путь для нового шаблона. Относительные пути отсчитываются от
+              рабочего каталога sbs.
+            </p>
+          </section>
+          <template v-else-if="editor.kind === 'file'">
+            <TemplateEditor
+              v-if="editor.file"
+              :path="editor.path"
+              :draft="editor.draft"
+              :clients="editor.file.clients"
+              :exists="editor.file.exists"
+            />
+            <p v-else-if="!editor.failed">Загружаем шаблон…</p>
+          </template>
+          <section v-else-if="editor.kind === 'source'" class="panel edit-section">
+            <h2>Источник подписки</h2>
+            <p v-if="editor.index >= 0" class="hint">
+              {{
+                editingUsers.length
+                  ? 'Подключена у клиентов: ' + editingUsers.map((c) => c.name).join(', ')
+                  : 'Пока не подключена ни у одного клиента.'
+              }}
+            </p>
+            <SourceEditor :source="editor.draft" />
+          </section>
+        </fieldset>
       </div>
-      <footer>
-        <button type="button" :disabled="busy" @click="editor = null">Отмена</button>
-        <button class="primary" :disabled="busy">Сохранить</button>
-      </footer>
+      <EditorActions
+        :busy="busy"
+        :dirty="dirty"
+        :error="error"
+        :save-disabled="
+          (editor.kind === 'file' && !editor.file) ||
+          (editor.index !== -1 && !dirty && editor.file?.exists !== false)
+        "
+        @cancel="finishEdit"
+      >
+        {{
+          {
+            client: 'Сохранить клиента',
+            source: 'Сохранить подписку',
+            file: 'Сохранить шаблон',
+            registerFile: 'Добавить и открыть',
+          }[editor.kind]
+        }}
+      </EditorActions>
     </form>
   </Modal>
   <Modal v-if="editor?.kind === 'link'" title="Ссылка на конфиг" @close="editor = null">
@@ -424,6 +804,21 @@ function saveSettings() {
         @focus="$event.target.select()"
       />
     </div>
+  </Modal>
+  <Modal
+    v-if="editor?.kind === 'removeFile'"
+    title="Убрать шаблон из списка?"
+    :busy="busy"
+    @close="editor = null"
+  >
+    <div class="dialog-body">
+      <p>Файл {{ editor.file.path }} останется на диске.</p>
+      <p v-if="error" class="error" role="alert">{{ error }}</p>
+    </div>
+    <footer>
+      <button :disabled="busy" @click="editor = null">Отмена</button>
+      <button class="danger" :disabled="busy" @click="removeFile(editor.file)">Убрать из списка</button>
+    </footer>
   </Modal>
   <Modal v-if="editor?.kind === 'delete'" title="Подтвердите удаление" :busy="busy" @close="editor = null">
     <div class="dialog-body">

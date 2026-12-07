@@ -94,25 +94,26 @@ func parseVLESSLine(line, defaultTag string) (Outbound, error) {
 			tls["insecure"] = true
 		}
 		if security := query.Get("security"); security == "reality" || query.Get("pbk") != "" {
-			reality := map[string]any{
-				"enabled":    true,
-				"public_key": query.Get("pbk"),
-			}
-			if sid := query.Get("sid"); sid != "" && !strings.EqualFold(sid, "none") {
-				reality["short_id"] = sid
-			}
-			tls["reality"] = reality
-			utls := map[string]any{"enabled": true}
-			if fp := query.Get("fp"); fp != "" {
-				utls["fingerprint"] = fp
-			}
-			tls["utls"] = utls
+			setRealityTLS(tls, query.Get("pbk"), query.Get("sid"), query.Get("fp"))
 		}
 		outbound.TLS = tls
 	}
 
 	outbound.Transport = buildTransport(query)
 	return outbound, nil
+}
+
+func setRealityTLS(tls map[string]any, publicKey, shortID, fingerprint string) {
+	reality := map[string]any{"enabled": true, "public_key": publicKey}
+	if shortID != "" && !strings.EqualFold(shortID, "none") {
+		reality["short_id"] = shortID
+	}
+	tls["reality"] = reality
+	utls := map[string]any{"enabled": true}
+	if fingerprint != "" {
+		utls["fingerprint"] = fingerprint
+	}
+	tls["utls"] = utls
 }
 
 func buildTransport(query url.Values) map[string]any {

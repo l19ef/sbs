@@ -44,3 +44,56 @@ export function endpoint(url) {
     return url ? 'Адрес подписки' : ''
   }
 }
+
+export function subscriptionName(source) {
+  if (typeof source === 'string') return source
+  if (source.tag?.trim()) return source.tag
+  try {
+    const url = new URL(source.url)
+    const segment = url.pathname.split('/').filter(Boolean).pop()
+    return segment ? decodeURIComponent(segment) : url.host
+  } catch {
+    return endpoint(source.url)
+  }
+}
+
+const names = new Intl.DisplayNames(['ru'], { type: 'region' })
+export function country(code) {
+  if (!/^[A-Z]{2}$/.test(code)) return code
+  const flag = String.fromCodePoint(...[...code].map((c) => 127397 + c.charCodeAt(0)))
+  return flag + ' ' + (code === 'US' ? 'США' : names.of(code))
+}
+
+const usCityNames = new Map([
+  ['us-slc', 'Солт-Лейк-Сити'],
+  ['us-nyc', 'Нью-Йорк'],
+  ['us-lv', 'Лас-Вегас'],
+])
+export function city(code) {
+  const id = code.trim().toLowerCase()
+  return usCityNames.get(id) || id.toUpperCase()
+}
+
+export function filterLabels(source) {
+  return [
+    ...(source.exclude_countries || []).map((code) =>
+      country(code.trim().toUpperCase().replace(/^UK$/, 'GB')),
+    ),
+    ...(source.exclude_cities || []).map(city),
+    ...(source.exclude_protocols || []),
+    ...(source.exclude || []).filter((s) => s.trim()).map((s) => '«' + s + '»'),
+    ...(source.exclude_nodes?.length ? ['Узлы: ' + source.exclude_nodes.length] : []),
+  ]
+}
+
+export function cleanSource(source) {
+  const sub = clone(source)
+  sub.url = sub.url.trim()
+  if (sub.tag?.trim()) sub.tag = sub.tag.trim()
+  else delete sub.tag
+  for (const key of ['exclude', 'exclude_nodes', 'exclude_protocols', 'exclude_countries', 'exclude_cities']) {
+    if (sub[key]) sub[key] = sub[key].map((value) => value.trim()).filter(Boolean)
+    if (!sub[key]?.length) delete sub[key]
+  }
+  return sub
+}

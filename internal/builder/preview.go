@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-
-	"github.com/tailscale/hujson"
 )
 
 // SubscriptionNode contains only the fields needed to identify and filter a node.
@@ -15,6 +13,7 @@ type SubscriptionNode struct {
 	Tag      string `json:"tag"`
 	Protocol string `json:"protocol"`
 	Country  string `json:"country"`
+	City     string `json:"city,omitempty"`
 	Server   string `json:"server"`
 	Port     int    `json:"port"`
 }
@@ -30,7 +29,11 @@ func PreviewSubscription(ctx context.Context, loader SubscriptionContentLoader, 
 	}
 	nodes := make([]SubscriptionNode, 0, len(items))
 	for _, o := range dedupeOutbounds(items) {
-		nodes = append(nodes, SubscriptionNode{ID: o.sourceID, Tag: o.Tag, Protocol: o.Type, Country: tagCountry(o.Tag), Server: o.Server, Port: o.ServerPort})
+		country := tagCountry(o.Tag)
+		nodes = append(nodes, SubscriptionNode{
+			ID: o.sourceID, Tag: o.Tag, Protocol: o.Type, Country: country,
+			City: tagCity(o.Tag, country), Server: o.Server, Port: o.ServerPort,
+		})
 	}
 	return nodes, nil
 }
@@ -51,10 +54,6 @@ func PersonalPreviewTag(path string, tags []string, index int) (string, error) {
 			return "", fmt.Errorf("template must be a regular file")
 		}
 		data, err := os.ReadFile(path)
-		if err != nil {
-			return "", err
-		}
-		data, err = hujson.Standardize(data)
 		if err != nil {
 			return "", err
 		}

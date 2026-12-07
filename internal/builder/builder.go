@@ -1,13 +1,10 @@
 package builder
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
-
-	"github.com/tailscale/hujson"
 )
 
 func BuildFromFile(path string) ([]byte, error) {
@@ -28,15 +25,38 @@ func Build(templateData []byte, baseDir string, loader SubscriptionContentLoader
 	return BuildWithOptions(templateData, baseDir, loader, BuildOptions{})
 }
 
-func BuildWithOptions(templateData []byte, baseDir string, loader SubscriptionContentLoader, options BuildOptions) ([]byte, error) {
-	// Standardize can modify its input. Callers may reuse the template bytes.
-	data, err := hujson.Standardize(bytes.Clone(templateData))
-	if err != nil {
+func parseTemplateObject(templateData []byte) (map[string]any, error) {
+	var raw map[string]any
+	if err := json.Unmarshal(templateData, &raw); err != nil {
 		return nil, fmt.Errorf("parse template json: %w", err)
 	}
-	raw := map[string]any{}
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return nil, fmt.Errorf("parse template json: %w", err)
+
+	if raw == nil {
+		return nil, fmt.Errorf("template must contain a JSON object")
+	}
+	return raw, nil
+}
+
+// ValidateTemplate checks the local template structure without fetching client subscriptions.
+func ValidateTemplate(data []byte) error {
+	raw, err := parseTemplateObject(data)
+	if err != nil {
+		return err
+	}
+	if _, _, err := extractRootSubscriptions(raw); err != nil {
+		return err
+	}
+	outbounds, err := ensureObjectArray(raw, "outbounds")
+	if err != nil {
+		return err
+	}
+	return expandLinks(outbounds)
+}
+
+func BuildWithOptions(templateData []byte, baseDir string, loader SubscriptionContentLoader, options BuildOptions) ([]byte, error) {
+	raw, err := parseTemplateObject(templateData)
+	if err != nil {
+		return nil, err
 	}
 
 	subscriptionByTag, tagOrder, err := extractRootSubscriptions(raw)

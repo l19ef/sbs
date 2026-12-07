@@ -41,6 +41,7 @@ func (r *subscriptionResolver) resolve(tag string) ([]Outbound, error) {
 		ExcludeProtocols: source.ExcludeProtocols,
 		ExcludeNodes:     source.ExcludeNodes,
 		ExcludeCountries: source.ExcludeCountries,
+		ExcludeCities:    source.ExcludeCities,
 		Encoding:         source.Encoding,
 		Format:           source.Format,
 	}

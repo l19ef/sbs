@@ -1,10 +1,11 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { X } from '@lucide/vue'
 defineProps({ title: String, busy: Boolean })
 const emit = defineEmits(['close'])
 const dialog = ref(null)
 onMounted(() => dialog.value.showModal())
+onBeforeUnmount(() => dialog.value.close())
 </script>
 <template>
   <dialog ref="dialog" :aria-label="title" @cancel.prevent="!busy && emit('close')">

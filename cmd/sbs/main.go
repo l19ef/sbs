@@ -30,6 +30,7 @@ import (
 )
 
 type HostConfig struct {
+	TemplateFiles []string                     `json:"template_files,omitempty"`
 	TLSCert       string                       `json:"tls_cert"`
 	TLSKey        string                       `json:"tls_key"`
 	Port          int                          `json:"port"`
@@ -56,8 +57,9 @@ func main() {
 	)
 
 	serveCmd := &cobra.Command{
-		Use:   "serve",
+		Use:   "serve <config>",
 		Short: "Start config server",
+		Long:  "Start the config server. A nonzero --port and nonempty --tls-cert and --tls-key override the corresponding settings in the config file.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runServer(args[0], hostname, tokensFile, consolePort, HostConfig{Port: port, TLSCert: tlsCert, TLSKey: tlsKey})
@@ -325,6 +327,7 @@ func runServer(path, hostname, tokensFile string, consolePort int, overrides Hos
 	shutdownCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	s := newConfigServer()
+	s.tokensFile = tokensFile
 	var edits <-chan editRequest
 	var editorDone <-chan error
 	if consolePort != 0 {
@@ -342,7 +345,6 @@ func runServer(path, hostname, tokensFile string, consolePort int, overrides Hos
 		go func() { done <- httpServer.Serve(listener) }()
 		log.Printf("web console: http://%s", listener.Addr())
 	}
-	s.tokensFile = tokensFile
 	s.watcher = watcher
 	if err := s.reload(path, hostname, overrides); err != nil {
 		return fmt.Errorf("load %s: %w", path, err)
@@ -432,18 +434,17 @@ func writeAtomically(path string, data []byte) error {
 }
 
 func writeAtomicallyWithMode(path string, data []byte, mode os.FileMode) error {
+	return installAtomically(path, data, mode, os.Rename)
+}
+
+func installAtomically(path string, data []byte, mode os.FileMode, install func(string, string) error) error {
 	dir := filepath.Dir(path)
 	tmpFile, err := os.CreateTemp(dir, ".sbs-*.tmp")
 	if err != nil {
 		return fmt.Errorf("create temp file: %w", err)
 	}
 	tmpPath := tmpFile.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
-		}
-	}()
+	defer os.Remove(tmpPath)
 
 	if _, err := tmpFile.Write(data); err != nil {
 		_ = tmpFile.Close()
@@ -461,11 +462,7 @@ func writeAtomicallyWithMode(path string, data []byte, mode os.FileMode) error {
 		return fmt.Errorf("close temp file: %w", err)
 	}
 
-	if err := os.Rename(tmpPath, path); err != nil {
-		return fmt.Errorf("rename temp file: %w", err)
-	}
-	cleanup = false
-	return nil
+	return install(tmpPath, path)
 }
 
 func validateHostConfig(cfg *HostConfig) error {
@@ -485,6 +482,16 @@ func validateHostConfig(cfg *HostConfig) error {
 	}
 	if len(cfg.Templates) == 0 {
 		return fmt.Errorf("at least one template is required")
+	}
+
+	seenFiles := make(map[string]bool, len(cfg.TemplateFiles))
+	for i, path := range cfg.TemplateFiles {
+		path = strings.TrimSpace(path)
+		if path == "" || seenFiles[path] {
+			return fmt.Errorf("template_files[%d]: expected a distinct, non-empty template path", i)
+		}
+		cfg.TemplateFiles[i] = path
+		seenFiles[path] = true
 	}
 
 	subsByTag := make(map[string]builder.SubscriptionSource, len(cfg.Subscriptions))

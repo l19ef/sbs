@@ -1,10 +1,12 @@
 package builder
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -629,6 +631,63 @@ func TestParseSubscriptionContentAutoDetectsClashFormat(t *testing.T) {
 	}
 	if len(outbounds) != 10 {
 		t.Fatalf("unexpected outbound count: got %d want 10", len(outbounds))
+	}
+}
+
+func TestClashSelectGroupWithRealityNode(t *testing.T) {
+	const group = `proxy-groups:
+- name: First
+  proxies: [DIRECT]
+  type: select
+- name: xeo - VLESS (TCP + REALITY)
+  proxies:
+  - 🇺🇸 xeo us-slc-global3 (VLESS (TCP + REALITY))
+  type: select
+`
+	const proxies = `proxies:
+- name: 🇺🇸 xeo us-slc-global3 (VLESS (TCP + REALITY))
+  type: vless
+  network: tcp
+  server: us.example.test
+  port: 443
+  uuid: 11111111-1111-1111-1111-111111111111
+  flow: xtls-rprx-vision
+  servername: example.test
+  client-fingerprint: chrome
+  reality-opts:
+    public-key: example-key
+    short-id: 0012
+`
+	var logs bytes.Buffer
+	original := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(original) })
+
+	nodes, err := parseSubscriptionContent([]byte(proxies+group), "xeo", BuildOptions{})
+	if err != nil || len(nodes) != 1 {
+		t.Fatalf("select group: got %d nodes, error %v", len(nodes), err)
+	}
+	node := nodes[0]
+	if node.Tag != "🇺🇸 xeo us-slc-global3 (VLESS (TCP + REALITY))" || node.Flow != "xtls-rprx-vision" || node.TLS["server_name"] != "example.test" {
+		t.Fatalf("unexpected VLESS node: %+v", node)
+	}
+	reality, _ := node.TLS["reality"].(map[string]any)
+	utls, _ := node.TLS["utls"].(map[string]any)
+	if reality["public_key"] != "example-key" || reality["short_id"] != "0012" || utls["fingerprint"] != "chrome" {
+		t.Fatalf("unexpected TLS options: %+v", node.TLS)
+	}
+	for _, tc := range []struct{ feed, format, want string }{
+		{group, "auto", "proxy definitions"},
+		{proxies + group, "uri", "select format clash or auto"},
+		{"type: select\n- name: xeo\n  proxies:\n  - 🇺🇸 xeo", "auto", "parse clash yaml"},
+	} {
+		_, err := parseSubscriptionContent([]byte(tc.feed), "xeo", BuildOptions{Format: tc.format})
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("error = %v, want %q", err, tc.want)
+		}
+	}
+	if logs.Len() != 0 {
+		t.Fatalf("unexpected line diagnostics for Clash YAML: %s", &logs)
 	}
 }
 
