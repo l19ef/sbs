@@ -6,6 +6,8 @@ type SubscriptionSource struct {
 	Emojify          bool     `json:"emojify"`
 	Exclude          []string `json:"exclude"`
 	ExcludeProtocols []string `json:"exclude_protocols"`
+	ExcludeCountries []string `json:"exclude_countries,omitempty"`
+	ExcludeNodes     []string `json:"exclude_nodes,omitempty"`
 	Encoding         string   `json:"encoding"`
 	Format           string   `json:"format"`
 }
@@ -16,6 +18,8 @@ type outboundContainer struct {
 
 type BuildOptions struct {
 	Emojify          bool
+	ExcludeCountries []string
+	ExcludeNodes     []string
 	ExcludePatterns  []string
 	ExcludeProtocols []string
 	Encoding         string

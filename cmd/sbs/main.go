@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -46,11 +47,12 @@ type TemplateConfig struct {
 
 func main() {
 	var (
-		port       int
-		tlsCert    string
-		tlsKey     string
-		hostname   string
-		tokensFile string
+		port        int
+		tlsCert     string
+		tlsKey      string
+		hostname    string
+		tokensFile  string
+		consolePort int
 	)
 
 	serveCmd := &cobra.Command{
@@ -58,10 +60,11 @@ func main() {
 		Short: "Start config server",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runServer(args[0], hostname, tokensFile, HostConfig{Port: port, TLSCert: tlsCert, TLSKey: tlsKey})
+			return runServer(args[0], hostname, tokensFile, consolePort, HostConfig{Port: port, TLSCert: tlsCert, TLSKey: tlsKey})
 		},
 	}
 
+	serveCmd.Flags().IntVar(&consolePort, "console-port", 8888, "Web console port on 127.0.0.1 (0 disables the console)")
 	serveCmd.Flags().StringVar(&tokensFile, "tokens-file", "", "Token storage path (defaults to the state directory)")
 	serveCmd.Flags().IntVarP(&port, "port", "p", 0, "Port to listen on")
 	serveCmd.Flags().StringVar(&tlsCert, "tls-cert", "", "TLS certificate path")
@@ -126,9 +129,10 @@ type templateEntry struct {
 }
 
 type serverConfig struct {
-	host      *HostConfig
-	cert      *tls.Certificate
-	templates map[string]*templateEntry
+	listenPort int
+	host       *HostConfig
+	cert       *tls.Certificate
+	templates  map[string]*templateEntry
 }
 
 func prepareConfig(cfg *HostConfig, previous *serverConfig) (*serverConfig, error) {
@@ -196,16 +200,22 @@ func (s *configServer) serveConfig(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func printURLs(cfg *HostConfig, hostname string, listenPort int) {
-	host := hostname
+func publicHost(hostname string, port int) string {
+	host := strings.Trim(hostname, "[]")
 	if host == "" {
 		host = "127.0.0.1"
 	}
-	suffix := ""
-	if listenPort != 443 {
-		suffix = fmt.Sprintf(":%d", listenPort)
+	if port != 443 {
+		return net.JoinHostPort(host, strconv.Itoa(port))
 	}
-	urlHost := host + suffix
+	if strings.Contains(host, ":") {
+		return "[" + host + "]"
+	}
+	return host
+}
+
+func printURLs(cfg *HostConfig, hostname string, listenPort int) {
+	urlHost := publicHost(hostname, listenPort)
 	fmt.Printf("Config server running on https://%s\n", urlHost)
 	maxTagLen := 0
 	for _, tmpl := range cfg.Templates {
@@ -238,6 +248,10 @@ func (s *configServer) reload(path, hostname string, overrides HostConfig) error
 	if err != nil {
 		return err
 	}
+	return s.applyConfig(path, hostname, overrides, data, nil)
+}
+
+func (s *configServer) applyConfig(path, hostname string, overrides HostConfig, data []byte, persist func() error) error {
 	previous := s.current.Load()
 	cfg, err := parseHostConfig(data, overrides)
 	if err != nil {
@@ -247,6 +261,9 @@ func (s *configServer) reload(path, hostname string, overrides HostConfig) error
 		return fmt.Errorf("resolve client tokens: %w", err)
 	}
 	if previous != nil && reflect.DeepEqual(previous.host, cfg) {
+		if persist != nil {
+			return persist()
+		}
 		return nil
 	}
 	next, err := prepareConfig(cfg, previous)
@@ -262,6 +279,19 @@ func (s *configServer) reload(path, hostname string, overrides HostConfig) error
 		}
 	}
 
+	if persist != nil {
+		if err := persist(); err != nil {
+			if newListener != nil {
+				newListener.Close()
+			}
+			return err
+		}
+	}
+	if newListener != nil {
+		next.listenPort = newListener.Addr().(*net.TCPAddr).Port
+	} else {
+		next.listenPort = previous.listenPort
+	}
 	s.current.Store(next)
 	if changePort {
 		old := s.listener
@@ -277,7 +307,7 @@ func (s *configServer) reload(path, hostname string, overrides HostConfig) error
 	return nil
 }
 
-func runServer(path, hostname, tokensFile string, overrides HostConfig) error {
+func runServer(path, hostname, tokensFile string, consolePort int, overrides HostConfig) error {
 	path, err := filepath.Abs(path)
 	if err != nil {
 		return fmt.Errorf("resolve config path: %w", err)
@@ -292,20 +322,41 @@ func runServer(path, hostname, tokensFile string, overrides HostConfig) error {
 		return fmt.Errorf("watch config directory: %w", err)
 	}
 
+	shutdownCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	s := newConfigServer()
+	var edits <-chan editRequest
+	var editorDone <-chan error
+	if consolePort != 0 {
+		listener, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", consolePort))
+		if err != nil {
+			return fmt.Errorf("listen for web console: %w", err)
+		}
+		defer listener.Close()
+		editor := newEditor(path, shutdownCtx, s, hostname)
+		httpServer := &http.Server{Handler: editor.handler(), ReadHeaderTimeout: 5 * time.Second}
+		defer httpServer.Close()
+		done := make(chan error, 1)
+		editorDone = done
+		edits = editor.edits
+		go func() { done <- httpServer.Serve(listener) }()
+		log.Printf("web console: http://%s", listener.Addr())
+	}
 	s.tokensFile = tokensFile
 	s.watcher = watcher
 	if err := s.reload(path, hostname, overrides); err != nil {
 		return fmt.Errorf("load %s: %w", path, err)
 	}
 
-	shutdownCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	var reloadAt <-chan time.Time
 	var lastError string
 running:
 	for {
 		select {
+		case req := <-edits:
+			req.result <- s.saveEdit(path, hostname, overrides, req)
+		case err := <-editorDone:
+			return fmt.Errorf("web console: %w", err)
 		case err := <-s.serveDone:
 			return err
 		case <-shutdownCtx.Done():
@@ -377,6 +428,10 @@ func generate(templatePath, outputPath string, stdout io.Writer) error {
 }
 
 func writeAtomically(path string, data []byte) error {
+	return writeAtomicallyWithMode(path, data, 0600)
+}
+
+func writeAtomicallyWithMode(path string, data []byte, mode os.FileMode) error {
 	dir := filepath.Dir(path)
 	tmpFile, err := os.CreateTemp(dir, ".sbs-*.tmp")
 	if err != nil {
@@ -393,6 +448,10 @@ func writeAtomically(path string, data []byte) error {
 	if _, err := tmpFile.Write(data); err != nil {
 		_ = tmpFile.Close()
 		return fmt.Errorf("write temp file: %w", err)
+	}
+	if err := tmpFile.Chmod(mode); err != nil {
+		_ = tmpFile.Close()
+		return err
 	}
 	if err := tmpFile.Sync(); err != nil {
 		_ = tmpFile.Close()

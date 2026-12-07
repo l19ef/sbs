@@ -78,6 +78,36 @@ URLs:
 
 An explicit `templates[].token` takes precedence. If omitted, the server looks up the template’s `tag` in its token file. Each missing entry gets a cryptographically random 32-character alphanumeric token, saved atomically with owner-only permissions (0600 on Unix). The same client tag keeps its token across restarts and template reordering.
 
+#### Local web console
+
+`sbs serve` starts the web console at `http://127.0.0.1:8888` by default. Use `--console-port 9000` to choose another port or `--console-port 0` to disable the console. Set `--hostname` to the public hostname you want to use in client links.
+
+```sh
+sbs serve config.json --hostname vpn.example.com
+```
+
+Forward the editor port from your workstation and open **http://127.0.0.1:8888** in your browser.
+
+```sh
+ssh -N -L 127.0.0.1:8888:127.0.0.1:8888 user@server
+```
+
+The editor has no login. Anyone with access to this loopback port can read client URLs and change the configuration. Its API and assets are served only on the editor port.
+
+- In **Клиенты**, add or duplicate a client, select shared subscriptions, edit personal subscriptions and copy the effective client URL. A duplicate inherits the template and subscriptions and gets its own token. Clients with automatic tokens are identified by tag, so renaming one changes its URL unless you migrate its token first.
+- In **Подписки**, create a shared source once and select it for multiple clients. Changes to a shared source apply to all its clients. Renaming it also updates references in the host config. Update named references in external template files separately.
+- Open **Исключения** on a shared or personal source to load the feed, search for individual proxies, or exclude whole protocols and countries. Checked boxes mean **exclude**. The remaining node count combines all filters, including case-sensitive substring rules. The two-letter country prefix follows the same rule as `emojify` and also works when emoji tags are off.
+- In **Сервер**, edit the public port and TLS paths. CLI overrides still take precedence.
+
+Saving validates the host configuration, preserves HuJSON comments on untouched fields and atomically replaces the config file. The service user needs write access to the config directory to save edits. If validation or replacement fails, the editor shows the error and the public server keeps the previous configuration. A stale browser edit is rejected if the file changed. The editor manages the host config. Sing-box template contents are edited in their own files.
+
+The compiled Vue interface, icons and fonts ship in the Go binary. Building or running sbs uses the checked-in assets. After changing the front end, rebuild the assets from the UI sources:
+
+```sh
+(cd ui && npm ci && npm run build)
+go build ./cmd/sbs
+```
+
 #### Token storage
 
 | Installation | Token file location |
@@ -175,6 +205,8 @@ Outbounds can also be defined inline using a `link` field:
 | `emojify` | bool | Add country flag emojis to tags |
 | `exclude` | string[] | Substrings to exclude by tag |
 | `exclude_protocols` | string[] | Protocol types to exclude |
+| `exclude_countries` | string[] | Country prefixes to exclude (e.g. `["FR","GB"]`, with `UK` treated as `GB`) |
+| `exclude_nodes` | string[] | Exact source-entry IDs selected in the editor. IDs survive feed reordering. A changed source entry can get a new ID. |
 | `encoding` | string | `auto` (default), `plain`, or `base64` |
 | `format` | string | `auto` (default), `uri`, or `clash` |
 

@@ -44,30 +44,18 @@ func BuildWithOptions(templateData []byte, baseDir string, loader SubscriptionCo
 		return nil, err
 	}
 
-	// Reserve explicit tags first so generated names cannot shadow them.
-	for _, sub := range options.Subscriptions {
-		if sub.Tag == "" {
-			continue
-		}
-		if _, exists := subscriptionByTag[sub.Tag]; exists {
-			return nil, fmt.Errorf("subscription tag %q is defined in both template and client config", sub.Tag)
-		}
+	clientTags := make([]string, len(options.Subscriptions))
+	for i, sub := range options.Subscriptions {
+		clientTags[i] = sub.Tag
+	}
+	if err := assignSubscriptionTags(clientTags, tagOrder); err != nil {
+		return nil, err
+	}
+	for i, sub := range options.Subscriptions {
+		sub.Tag = clientTags[i]
 		subscriptionByTag[sub.Tag] = sub
 	}
-	nextID := 1
-	for _, sub := range options.Subscriptions {
-		if sub.Tag == "" {
-			for {
-				sub.Tag = fmt.Sprintf("personal-%d", nextID)
-				nextID++
-				if _, exists := subscriptionByTag[sub.Tag]; !exists {
-					break
-				}
-			}
-			subscriptionByTag[sub.Tag] = sub
-		}
-		tagOrder = append(tagOrder, sub.Tag)
-	}
+	tagOrder = append(tagOrder, clientTags...)
 
 	rootOutbounds, err := ensureObjectArray(raw, "outbounds")
 	if err != nil {
@@ -126,6 +114,38 @@ func BuildWithOptions(templateData []byte, baseDir string, loader SubscriptionCo
 		return nil, fmt.Errorf("encode result json: %w", err)
 	}
 	return append(result, '\n'), nil
+}
+
+// Reserve all explicit names before allocating tags for anonymous client sources.
+func assignSubscriptionTags(clientTags, templateTags []string) error {
+	used := make(map[string]bool, len(templateTags)+len(clientTags))
+	for _, tag := range templateTags {
+		used[tag] = true
+	}
+	for _, tag := range clientTags {
+		if tag == "" {
+			continue
+		}
+		if used[tag] {
+			return fmt.Errorf("subscription tag %q is defined in both template and client config", tag)
+		}
+		used[tag] = true
+	}
+	next := 1
+	for i, tag := range clientTags {
+		if tag != "" {
+			continue
+		}
+		for {
+			tag = fmt.Sprintf("personal-%d", next)
+			next++
+			if !used[tag] {
+				break
+			}
+		}
+		clientTags[i] = tag
+	}
+	return nil
 }
 
 func extractRootSubscriptions(root map[string]any) (map[string]SubscriptionSource, []string, error) {

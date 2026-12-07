@@ -3,6 +3,7 @@ package builder
 import "encoding/json"
 
 type Outbound struct {
+	sourceID   string         // Digest of the source entry, independent of fallback tag numbering.
 	Tag        string         `json:"tag"`
 	Type       string         `json:"type"`
 	Server     string         `json:"server,omitempty"`

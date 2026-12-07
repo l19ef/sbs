@@ -39,6 +39,8 @@ func (r *subscriptionResolver) resolve(tag string) ([]Outbound, error) {
 		Emojify:          source.Emojify,
 		ExcludePatterns:  source.Exclude,
 		ExcludeProtocols: source.ExcludeProtocols,
+		ExcludeNodes:     source.ExcludeNodes,
+		ExcludeCountries: source.ExcludeCountries,
 		Encoding:         source.Encoding,
 		Format:           source.Format,
 	}

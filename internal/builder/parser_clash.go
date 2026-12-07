@@ -1,6 +1,7 @@
 package builder
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -55,6 +56,14 @@ func parseClashContent(data []byte, tagPrefix string) ([]Outbound, error) {
 			return nil, fmt.Errorf("clash %s: %w", name, err)
 		}
 		if recognized {
+			// Hash the parsed connection before a generated fallback name is attached.
+			identity := outbound
+			identity.Tag = strings.TrimSpace(proxy.Name)
+			data, err := json.Marshal(identity)
+			if err != nil {
+				return nil, err
+			}
+			outbound.sourceID = nodeID(data)
 			outbounds = append(outbounds, outbound)
 		}
 	}

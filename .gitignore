@@ -6,3 +6,5 @@
 
 *.tokens.json
 *.tokens.json.lock
+
+/ui/node_modules/

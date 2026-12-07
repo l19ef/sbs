@@ -1,6 +1,8 @@
 package builder
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -12,6 +14,14 @@ var countryPrefixPattern = regexp.MustCompile(`^([A-Z]{2})(?:$|[^A-Za-z])`)
 var errNoValidSubscriptionNodes = errors.New("no valid subscription nodes found")
 
 func parseSubscriptionContent(data []byte, tagPrefix string, options BuildOptions) ([]Outbound, error) {
+	items, err := parseSourceContent(data, tagPrefix, options)
+	if err != nil {
+		return nil, err
+	}
+	return postProcessOutbounds(items, options), nil
+}
+
+func parseSourceContent(data []byte, tagPrefix string, options BuildOptions) ([]Outbound, error) {
 	format := strings.ToLower(strings.TrimSpace(options.Format))
 	if format == "" {
 		format = "auto"
@@ -19,21 +29,13 @@ func parseSubscriptionContent(data []byte, tagPrefix string, options BuildOption
 
 	switch format {
 	case "uri":
-		outbounds, err := parseURIContent(data, tagPrefix, options)
-		if err != nil {
-			return nil, err
-		}
-		return postProcessOutbounds(outbounds, options), nil
+		return parseURIContent(data, tagPrefix, options)
 	case "clash":
-		outbounds, err := parseClashContent(data, tagPrefix)
-		if err != nil {
-			return nil, err
-		}
-		return postProcessOutbounds(outbounds, options), nil
+		return parseClashContent(data, tagPrefix)
 	case "auto":
 		outbounds, err := parseURIContent(data, tagPrefix, options)
 		if err == nil {
-			return postProcessOutbounds(outbounds, options), nil
+			return outbounds, nil
 		}
 		if !errors.Is(err, errNoValidSubscriptionNodes) {
 			return nil, err
@@ -41,7 +43,7 @@ func parseSubscriptionContent(data []byte, tagPrefix string, options BuildOption
 
 		clashOutbounds, clashErr := parseClashContent(data, tagPrefix)
 		if clashErr == nil {
-			return postProcessOutbounds(clashOutbounds, options), nil
+			return clashOutbounds, nil
 		}
 		return nil, err
 	default:
@@ -108,6 +110,7 @@ func parseSubscriptionText(text, tagPrefix string, options BuildOptions) ([]Outb
 			log.Printf("[%s] line %d: unknown protocol: %q", tagPrefix, index+1, truncateForLog(line, 50))
 			continue
 		}
+		outbound.sourceID = nodeID([]byte(line))
 		outbounds = append(outbounds, outbound)
 	}
 
@@ -231,25 +234,35 @@ func dedupeOutbounds(outbounds []Outbound) []Outbound {
 	return result
 }
 
+func nodeID(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func normalizedSet(values []string, normalize func(string) string) map[string]bool {
+	set := make(map[string]bool, len(values))
+	for _, v := range values {
+		if v = normalize(strings.TrimSpace(v)); v != "" {
+			set[v] = true
+		}
+	}
+	return set
+}
+
 func filterOutbounds(outbounds []Outbound, options BuildOptions) []Outbound {
-	if len(options.ExcludePatterns) == 0 && len(options.ExcludeProtocols) == 0 {
+	if len(options.ExcludePatterns) == 0 && len(options.ExcludeProtocols) == 0 && len(options.ExcludeCountries) == 0 && len(options.ExcludeNodes) == 0 {
 		return outbounds
 	}
 
-	excludedProtocols := make(map[string]struct{}, len(options.ExcludeProtocols))
-	for _, protocol := range options.ExcludeProtocols {
-		protocol = strings.ToLower(strings.TrimSpace(protocol))
-		if protocol != "" {
-			excludedProtocols[protocol] = struct{}{}
-		}
-	}
-
+	excludedProtocols := normalizedSet(options.ExcludeProtocols, strings.ToLower)
+	excludedCountries := normalizedSet(options.ExcludeCountries, normalizeCountry)
+	excludedNodes := normalizedSet(options.ExcludeNodes, strings.ToLower)
 	filtered := make([]Outbound, 0, len(outbounds))
 	for _, outbound := range outbounds {
 		tag := outbound.Tag
 		outboundType := outbound.Type
 
-		if _, excluded := excludedProtocols[strings.ToLower(outboundType)]; excluded {
+		if excludedProtocols[strings.ToLower(outboundType)] || excludedNodes[outbound.sourceID] || excludedCountries[tagCountry(tag)] {
 			continue
 		}
 		if matchesAnyExcludePattern(tag, options.ExcludePatterns) {
@@ -305,18 +318,26 @@ func matchesAnyExcludePattern(tag string, patterns []string) bool {
 	return false
 }
 
-func emojifyTag(tag string) (string, bool) {
-	match := countryPrefixPattern.FindStringSubmatch(tag)
-	if len(match) != 2 {
-		return "", false
+func normalizeCountry(code string) string {
+	code = strings.ToUpper(code)
+	if code == "UK" {
+		return "GB"
 	}
+	return code
+}
 
-	flag, ok := countryCodeToFlag(match[1])
+func tagCountry(tag string) string {
+	match := countryPrefixPattern.FindStringSubmatch(tag)
+	if match == nil {
+		return ""
+	}
+	return normalizeCountry(match[1])
+}
+
+func emojifyTag(tag string) (string, bool) {
+	flag, ok := countryCodeToFlag(tagCountry(tag))
 	if !ok {
 		return "", false
-	}
-	if strings.HasPrefix(tag, flag+" ") {
-		return tag, true
 	}
 	return flag + " " + tag, true
 }
