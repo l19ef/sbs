@@ -3,6 +3,7 @@ package builder
 import "encoding/json"
 
 type Outbound struct {
+	variant    string         // Subscription filter key; kept out of generated sing-box JSON.
 	sourceID   string         // Digest of the source entry, independent of fallback tag numbering.
 	Tag        string         `json:"tag"`
 	Type       string         `json:"type"`
@@ -68,5 +69,5 @@ func outboundFingerprint(outbound Outbound) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return string(payload), nil
+	return string(payload) + "\x00" + outbound.variant, nil
 }

@@ -9,13 +9,15 @@ import (
 
 // SubscriptionNode contains only the fields needed to identify and filter a node.
 type SubscriptionNode struct {
-	ID       string `json:"id"`
-	Tag      string `json:"tag"`
-	Protocol string `json:"protocol"`
-	Country  string `json:"country"`
-	City     string `json:"city,omitempty"`
-	Server   string `json:"server"`
-	Port     int    `json:"port"`
+	ID          string `json:"id"`
+	Tag         string `json:"tag"`
+	Protocol    string `json:"protocol"`
+	Variant     string `json:"variant,omitempty"`
+	Country     string `json:"country"`
+	City        string `json:"city,omitempty"`
+	Server      string `json:"server"`
+	ServerGroup string `json:"server_group"`
+	Port        int    `json:"port"`
 }
 
 func PreviewSubscription(ctx context.Context, loader SubscriptionContentLoader, source SubscriptionSource) ([]SubscriptionNode, error) {
@@ -31,8 +33,8 @@ func PreviewSubscription(ctx context.Context, loader SubscriptionContentLoader, 
 	for _, o := range dedupeOutbounds(items) {
 		country := tagCountry(o.Tag)
 		nodes = append(nodes, SubscriptionNode{
-			ID: o.sourceID, Tag: o.Tag, Protocol: o.Type, Country: country,
-			City: tagCity(o.Tag, country), Server: o.Server, Port: o.ServerPort,
+			ID: o.sourceID, Tag: o.Tag, Protocol: o.Type, Variant: o.variant, Country: country,
+			City: tagCity(o.Tag, country), Server: o.Server, ServerGroup: o.serverGroup(), Port: o.ServerPort,
 		})
 	}
 	return nodes, nil

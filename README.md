@@ -29,7 +29,7 @@ Start the service, or rebuild and replace it after editing Go or Vue code:
 docker compose up -d --build
 ```
 
-The container appears as `sbs` in `docker ps`. Use `docker compose logs -f sbs` to follow its output. Compose uses the host network, so the public HTTPS port comes from the config and the console stays on `127.0.0.1:8888` for SSH forwarding. On first switching from a native instance, stop that instance before starting Compose on the same ports. The restart policy is `unless-stopped`.
+The container appears as `sbs` in `docker ps`. Use `docker compose logs -f sbs` to follow its output. Compose uses the host network, so the public HTTPS port comes from the config and the console stays on `127.0.0.1:8888` for SSH forwarding. On first switching from a native instance, stop that instance before starting Compose on the same ports. The restart policy is `unless-stopped`. On the Linux Docker host, `ss -ltn 'sport = :8888'` shows the loopback listener even though `docker compose ps` shows no published ports in host network mode.
 
 ## Commands
 
@@ -115,11 +115,13 @@ ssh -N -L 127.0.0.1:8888:127.0.0.1:8888 user@server
 
 The editor has no login. Anyone with access to this loopback port can read client URLs and change the configuration. Its API and assets are served only on the editor port.
 
+The console follows the device color scheme by default. The sun/moon button in the top bar switches themes and remembers the selection in this browser.
+
 Each console section and editor has a bookmarkable URL. For example, `/#/subscriptions` opens the shared subscriptions list and `/#/clients?client=Alice` opens Alice’s editor. Reloading opens the saved configuration for the same selection. The browser’s Back and Forward buttons navigate between selections.
 
 - In **Клиенты**, use the pencil, name or avatar to open the client dialog, or add or duplicate a client. Select shared subscriptions and edit personal sources and their filters in that dialog. **Сохранить клиента** applies the whole draft in one save. The link button in the list copies the effective client URL. A duplicate inherits the template and subscriptions and gets its own token. Clients with automatic tokens are identified by tag, so renaming one changes its URL unless you migrate its token first.
 - In **Подписки**, open a shared source with the pencil or create one. Under **Клиенты**, check or uncheck clients and click **Сохранить подписку**. One save updates the source and its tag references in the selected clients’ `subscriptions` lists. The list shows the clients using each source and its exclusion rules. Changes to a shared source apply to all its clients. Renaming it also updates references in the host config. Update named references in external template files separately.
-- Under **Исключения** on a shared or personal source, choose **Настроить** to load the feed, search for individual proxies, or exclude whole protocols, countries, or individual US cities. Checked boxes mean **exclude**. The remaining node count combines all filters, including case-sensitive substring rules. The country filter reads a leading flag (such as 🇺🇸) or uppercase country code (such as `US-`) from each node name, even when `emojify` is off.
+- Under **Исключения** on a shared or personal source, choose **Настроить** to load the feed, search for individual proxies, or exclude whole protocols, individual protocol variants, countries, or individual US cities. Checked boxes mean **exclude**. The remaining node count combines all filters, including case-sensitive substring rules. The country filter reads a leading flag (such as 🇺🇸) or uppercase country code (such as `US-`) from each node name, even when `emojify` is off.
 - In **Шаблоны**, use the pencil to open a shared file in a dialog with JSON syntax highlighting and line numbers. The editor lists all clients using it, including paths that resolve to the same symlink target. **Форматировать** indents the JSON draft. **Сохранить шаблон** writes the file atomically and takes effect on the next client request. The console checks the JSON object and local outbound/subscription structure without downloading subscriptions. A conflicting file edit requires reloading the template.
 - In **Сервер**, edit the public port and TLS paths. CLI overrides still take precedence.
 
@@ -230,18 +232,29 @@ Outbounds can also be defined inline using a `link` field:
 |--------|------|-------------|
 | `emojify` | bool | Add country flag emojis to tags |
 | `exclude` | string[] | Substrings to exclude by tag |
-| `exclude_protocols` | string[] | Protocol types to exclude |
+| `exclude_protocols` | string[] | Protocol families or individual variants, e.g. `["vmess", "vless/ws+tls", "shadowsocks/plain"]` |
 | `exclude_countries` | string[] | Country codes to exclude by leading flag or country code (e.g. `["FR","GB"]`, with `UK` treated as `GB`) |
+| `exclude_servers` | string[] | Exact server group IDs, e.g. `["tr-global0","proxy.example.org"]` |
 | `exclude_cities` | string[] | US city IDs from node names, e.g. `["us-nyc","us-lv"]` |
 | `exclude_nodes` | string[] | Exact source-entry IDs selected in the editor. IDs survive feed reordering. A changed source entry can get a new ID. |
 | `encoding` | string | `auto` (default), `plain`, or `base64` |
 | `format` | string | `auto` (default), `uri`, or `clash` |
 
+#### Protocol variants
+
+In **Исключения → Протоколы**, each protocol family is a parent checkbox. Indented checkboxes select individual transports or plugins. For example, `vless/ws+tls` and `vless/tcp+reality` are independent, as are `trojan/tcp+tls` and `trojan/ws+tls`. For Shadowsocks, use `shadowsocks/plain` for nodes without a plugin and `shadowsocks/v2ray` for the v2ray plugin. Selecting a whole family under **Протоколы** covers all its variants. Clearing it restores the individual selections.
+
+SBS reads connection settings from Clash or URI entries. It also recognizes Xeovo-style name suffixes such as `(VLESS (TCP + REALITY))` and `(Shadowsocks (v2ray))` when the source omits the corresponding details. The preview lists variants found in the feed and retains saved exclusions if a variant disappears.
+
+#### Server groups
+
+Under **Исключения → Серверы**, each server shows its endpoint count. All servers show their endpoints by default. **Скрыть узлы, исключённые другими фильтрами** hides endpoints excluded by country, city, protocol, variant or a name fragment. A partially visible group shows how many endpoints those rules hid. Server and individual endpoint selections stay available for editing. Search this tree by server, node name, address or protocol. A server checkbox always applies to the whole group, including endpoints hidden by the search. A checkbox with a dash indicates individual selections. Checking the server excludes every endpoint in the group. Clearing it restores the individual selections. For Xeovo names such as `🇹🇷 xeo tr-global0 (Trojan (TLS))`, SBS uses the full token after `xeo` or `xeovo`. When the name has no such token, a hostname like `tr-global0.xeovo.eu` or `tr-global0.xeovo.net` also maps to `tr-global0`. Other entries use their server hostname or IP address. IDs match exactly, ignoring case. Selecting `tr-global0` also excludes future endpoints in that group while keeping `ca-global0` and `tr-global01`.
+
 #### US city filters
 
 The console groups US nodes by the **naming convention used in Xeovo feeds**. For a node already identified as US by its leading flag or country code, SBS looks for a token starting with `us-<code>-` at the start of the name or after whitespace. The code is two or three ASCII letters, matched case-insensitively. For example, `🇺🇸 xeo us-nyc-GlobalCDN1` belongs to `us-nyc`. Both URI and Clash subscriptions use the node name for this lookup.
 
-The console displays `us-slc` as Солт-Лейк-Сити, `us-nyc` as Нью-Йорк and `us-lv` as Лас-Вегас. Other matching codes appear as IDs. Hosts and IP addresses are not used to infer a location. A US node without a matching city token can still be excluded with the **США** checkbox. Selecting **США** covers every US node; clearing it restores the individual city selections.
+In **Исключения → Страны**, each US city in the feed has its own chip, such as **🇺🇸 США — Майами**, next to the **🇺🇸 США** country chip. Recognized names include `us-dal` (Даллас), `us-mia` (Майами), `us-slc` (Солт-Лейк-Сити), `us-nyc` (Нью-Йорк) and `us-lv` (Лас-Вегас). Other matching codes appear as IDs. Hosts and IP addresses are not used to infer a location. A US node without a matching city token can still be excluded with the **США** checkbox. Selecting **США** covers every US node; clearing it restores the individual city selections.
 
 #### Emoji tags
 

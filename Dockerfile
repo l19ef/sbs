@@ -13,7 +13,8 @@ RUN go mod download
 COPY internal/builder/*.go ./internal/builder/
 COPY cmd/sbs/*.go ./cmd/sbs/
 COPY --from=console /src/cmd/sbs/web/ ./cmd/sbs/web/
-RUN CGO_ENABLED=0 go build -trimpath -o /out/sbs ./cmd/sbs
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 go build -trimpath -o /out/sbs ./cmd/sbs
 
 FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt

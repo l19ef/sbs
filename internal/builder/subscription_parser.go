@@ -99,6 +99,10 @@ func parseSubscriptionText(text, tagPrefix string) ([]Outbound, error) {
 			}
 			continue
 		}
+		if outbound.variant == "" {
+			network, _ := outbound.Transport["type"].(string)
+			outbound.variant = outbound.protocolVariant(network, outbound.Plugin)
+		}
 		outbound.sourceID = nodeID([]byte(line))
 		outbounds = append(outbounds, outbound)
 	}
@@ -222,12 +226,13 @@ func normalizedSet(values []string, normalize func(string) string) map[string]bo
 }
 
 func filterOutbounds(outbounds []Outbound, options BuildOptions) []Outbound {
-	if len(options.ExcludePatterns) == 0 && len(options.ExcludeProtocols) == 0 && len(options.ExcludeCountries) == 0 && len(options.ExcludeCities) == 0 && len(options.ExcludeNodes) == 0 {
+	if len(options.ExcludePatterns) == 0 && len(options.ExcludeProtocols) == 0 && len(options.ExcludeCountries) == 0 && len(options.ExcludeCities) == 0 && len(options.ExcludeServers) == 0 && len(options.ExcludeNodes) == 0 {
 		return outbounds
 	}
 
 	excludedProtocols := normalizedSet(options.ExcludeProtocols, strings.ToLower)
 	excludedCountries := normalizedSet(options.ExcludeCountries, normalizeCountry)
+	excludedServers := normalizedSet(options.ExcludeServers, strings.ToLower)
 	excludedCities := normalizedSet(options.ExcludeCities, strings.ToLower)
 	excludedNodes := normalizedSet(options.ExcludeNodes, strings.ToLower)
 	filtered := make([]Outbound, 0, len(outbounds))
@@ -235,10 +240,13 @@ func filterOutbounds(outbounds []Outbound, options BuildOptions) []Outbound {
 		tag := outbound.Tag
 		country := tagCountry(tag)
 
-		if excludedProtocols[strings.ToLower(outbound.Type)] || excludedNodes[outbound.sourceID] || excludedCountries[country] {
+		if excludedProtocols[outbound.Type] || excludedProtocols[outbound.variant] || excludedNodes[outbound.sourceID] || excludedCountries[country] {
 			continue
 		}
 		if len(excludedCities) > 0 && excludedCities[tagCity(tag, country)] {
+			continue
+		}
+		if len(excludedServers) > 0 && excludedServers[outbound.serverGroup()] {
 			continue
 		}
 		if matchesAnyExcludePattern(tag, options.ExcludePatterns) {

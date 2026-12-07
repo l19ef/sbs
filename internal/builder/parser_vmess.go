@@ -64,6 +64,7 @@ func parseVMessJSON(payload, defaultTag string) (Outbound, error) {
 	}
 
 	outbound.Transport = buildVMessTransport(netType, item)
+	outbound.variant = outbound.protocolVariant(netType, "")
 	return outbound, nil
 }
 

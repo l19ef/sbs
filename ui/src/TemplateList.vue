@@ -32,10 +32,10 @@ const rows = computed(() =>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="(file, i) in rows" :key="file.path">
+          <tr v-for="file in rows" :key="file.path">
             <td>
               <RouterLink class="name-button" :to="fileLink(file.path)">
-                <span class="avatar" :class="'tone' + (i % 4)"><FileJson2 /></span>
+                <span class="avatar"><FileJson2 /></span>
                 {{ file.path }}
               </RouterLink>
             </td>

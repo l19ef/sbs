@@ -17,25 +17,25 @@ type clashRealityOptions struct {
 }
 
 type clashProxy struct {
-	Reality     *clashRealityOptions   `yaml:"reality-opts"`
-	Flow        string                 `yaml:"flow"`
-	Fingerprint string                 `yaml:"client-fingerprint"`
-	Name        string                 `yaml:"name"`
-	Type        string                 `yaml:"type"`
-	Server      string                 `yaml:"server"`
-	Port        int                    `yaml:"port"`
-	Username    string                 `yaml:"username"`
-	Password    string                 `yaml:"password"`
-	Cipher      string                 `yaml:"cipher"`
-	UUID        string                 `yaml:"uuid"`
-	Network     string                 `yaml:"network"`
-	TLS         bool                   `yaml:"tls"`
-	SNI         string                 `yaml:"sni"`
-	ServerName  string                 `yaml:"servername"`
-	WSPath      string                 `yaml:"ws-path"`
-	WSOpts      clashWSOptions         `yaml:"ws-opts"`
-	AlterID     int                    `yaml:"alterId"`
-	PluginOpts  map[string]interface{} `yaml:"plugin-opts"`
+	Reality     *clashRealityOptions `yaml:"reality-opts"`
+	Flow        string               `yaml:"flow"`
+	Fingerprint string               `yaml:"client-fingerprint"`
+	Name        string               `yaml:"name"`
+	Type        string               `yaml:"type"`
+	Server      string               `yaml:"server"`
+	Port        int                  `yaml:"port"`
+	Username    string               `yaml:"username"`
+	Password    string               `yaml:"password"`
+	Cipher      string               `yaml:"cipher"`
+	UUID        string               `yaml:"uuid"`
+	Network     string               `yaml:"network"`
+	TLS         bool                 `yaml:"tls"`
+	SNI         string               `yaml:"sni"`
+	ServerName  string               `yaml:"servername"`
+	WSPath      string               `yaml:"ws-path"`
+	WSOpts      clashWSOptions       `yaml:"ws-opts"`
+	AlterID     int                  `yaml:"alterId"`
+	Plugin      string               `yaml:"plugin"`
 }
 
 type clashWSOptions struct {
@@ -82,6 +82,7 @@ func parseClashProxies(list *yaml.Node, tagPrefix string) ([]Outbound, error) {
 		return nil, fmt.Errorf("parse clash proxies: %w", err)
 	}
 	outbounds := make([]Outbound, 0, len(proxies))
+	firstVariant := make(map[string]string)
 	for index, proxy := range proxies {
 		outbound, recognized, err := parseClashProxy(proxy, fallbackTag(tagPrefix, "clash", index))
 		if err != nil {
@@ -92,6 +93,7 @@ func parseClashProxies(list *yaml.Node, tagPrefix string) ([]Outbound, error) {
 			return nil, fmt.Errorf("clash %s: %w", name, err)
 		}
 		if recognized {
+			outbound.variant = outbound.protocolVariant(proxy.Network, proxy.Plugin)
 			// Hash the parsed connection before a generated fallback name is attached.
 			identity := outbound
 			identity.Tag = strings.TrimSpace(proxy.Name)
@@ -100,6 +102,9 @@ func parseClashProxies(list *yaml.Node, tagPrefix string) ([]Outbound, error) {
 				return nil, err
 			}
 			outbound.sourceID = nodeID(data)
+			if prev, ok := firstVariant[outbound.sourceID]; !ok || outbound.variant < prev {
+				firstVariant[outbound.sourceID] = outbound.variant
+			}
 			outbounds = append(outbounds, outbound)
 		}
 	}
@@ -108,6 +113,13 @@ func parseClashProxies(list *yaml.Node, tagPrefix string) ([]Outbound, error) {
 		return nil, errNoValidSubscriptionNodes
 	}
 
+	// Keep existing exact-node exclusions stable. Disambiguate only entries that
+	// used to share an ID but have different source transport or plugin details.
+	for i, o := range outbounds {
+		if o.variant != firstVariant[o.sourceID] {
+			outbounds[i].sourceID = nodeID([]byte(o.sourceID + "\x00" + o.variant))
+		}
+	}
 	return outbounds, nil
 }
 

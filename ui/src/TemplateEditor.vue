@@ -18,10 +18,10 @@ onMounted(() => {
       EditorView.cspNonce.of(document.querySelector('meta[name="editor-style"]')?.nonce || ''),
       syntaxHighlighting(
         HighlightStyle.define([
-          { tag: tags.propertyName, color: '#5639a5' },
-          { tag: tags.string, color: '#166345' },
-          { tag: tags.number, color: '#9b4818' },
-          { tag: [tags.bool, tags.null], color: '#23579c' },
+          { tag: tags.propertyName, color: 'var(--accent)' },
+          { tag: tags.string, color: 'light-dark(#166345, #95deb5)' },
+          { tag: tags.number, color: 'light-dark(#9b4818, #f3bb91)' },
+          { tag: [tags.bool, tags.null], color: 'light-dark(#374b5e, #c0d0de)' },
         ]),
       ),
       lineNumbers(),

@@ -18,6 +18,7 @@ import {
   Link2,
   Folder,
 } from '@lucide/vue'
+import ThemeToggle from './ThemeToggle.vue'
 import ClientEditor from './ClientEditor.vue'
 import SourceEditor from './SourceEditor.vue'
 import Modal from './Modal.vue'
@@ -110,7 +111,7 @@ const rows = computed(() =>
     }))
     .filter(({ item }) => {
       const parts = onClients.value
-        ? [item.tag, item.path, ...(item.subscriptions || []).map(subscriptionName)]
+        ? [item.tag, item.path, ...(item.subscriptions || []).map((s) => subscriptionName(s, false))]
         : [item.tag, endpoint(item.url)]
       return parts.join(' ').toLowerCase().includes(query.value.toLowerCase().trim())
     }),
@@ -512,6 +513,7 @@ function submitEditor() {
         Конфигурация
         <ChevronRight />
         <b>{{ current.name }}</b>
+        <ThemeToggle />
       </header>
       <div class="content">
         <div class="heading">
@@ -617,7 +619,7 @@ function submitEditor() {
                 <tr v-for="{ item, i, users, filters } in rows" :key="i">
                   <td>
                     <RouterLink class="name-button" :to="itemLink(onClients ? 'client' : 'source', i)">
-                      <span class="avatar" :class="'tone' + (i % 4)">
+                      <span class="avatar">
                         <template v-if="onClients">{{ [...item.tag][0]?.toUpperCase() }}</template>
                         <Radio v-else />
                       </span>

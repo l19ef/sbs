@@ -45,13 +45,23 @@ export function endpoint(url) {
   }
 }
 
-export function subscriptionName(source) {
+export function subscriptionName(source, compact = true) {
   if (typeof source === 'string') return source
   if (source.tag?.trim()) return source.tag
   try {
     const url = new URL(source.url)
-    const segment = url.pathname.split('/').filter(Boolean).pop()
-    return segment ? decodeURIComponent(segment) : url.host
+    const parts = url.pathname.split('/').filter(Boolean)
+    if (!parts.length) return url.host
+    const tail = [...decodeURIComponent(parts.at(-1))]
+    const host = [...url.hostname]
+    const separator = parts.length > 1 || url.port ? '…' : '/'
+    const budget = 39 // Reserve one more character for the separator.
+    if (!compact || host.length + tail.length <= budget)
+      return url.hostname + separator + tail.join('')
+
+    // Keep at least the start of the hostname and give the rest to the path ending.
+    const headLength = Math.min(host.length, Math.max(8, budget - tail.length))
+    return host.slice(0, headLength).join('') + '…' + tail.slice(headLength - budget).join('')
   } catch {
     return endpoint(source.url)
   }
@@ -65,22 +75,42 @@ export function country(code) {
 }
 
 const usCityNames = new Map([
+  ['us-dal', 'Даллас'],
+  ['us-mia', 'Майами'],
   ['us-slc', 'Солт-Лейк-Сити'],
   ['us-nyc', 'Нью-Йорк'],
   ['us-lv', 'Лас-Вегас'],
 ])
-export function city(code) {
+export function usCityLabel(code) {
   const id = code.trim().toLowerCase()
-  return usCityNames.get(id) || id.toUpperCase()
+  return country('US') + ' — ' + (usCityNames.get(id) || id.toUpperCase())
+}
+
+const protocolNames = new Map([
+  ['vless', 'VLESS'], ['vmess', 'VMess'], ['trojan', 'Trojan'], ['shadowsocks', 'Shadowsocks'],
+  ['hysteria2', 'Hysteria2'], ['socks', 'SOCKS'], ['http', 'HTTP'], ['naive', 'Naive'],
+])
+export function protocolLabel(value) {
+  const [family, variant] = value.trim().toLowerCase().split('/')
+  const name = protocolNames.get(family) || family
+  if (!variant) return name
+  return name + ' (' + variantLabel(value) + ')'
+}
+
+export function variantLabel(value) {
+  const [family, variant] = value.toLowerCase().split('/')
+  if (family === 'shadowsocks') return variant === 'plain' ? 'без плагина' : variant
+  if (family === 'trojan' && variant === 'tcp+tls') return 'TLS'
+  return variant.toUpperCase()
 }
 
 export function filterLabels(source) {
+  const countries = (source.exclude_countries || []).map((code) => code.trim().toUpperCase().replace(/^UK$/, 'GB'))
   return [
-    ...(source.exclude_countries || []).map((code) =>
-      country(code.trim().toUpperCase().replace(/^UK$/, 'GB')),
-    ),
-    ...(source.exclude_cities || []).map(city),
-    ...(source.exclude_protocols || []),
+    ...countries.map(country),
+    ...(countries.includes('US') ? [] : (source.exclude_cities || []).map(usCityLabel)),
+    ...(source.exclude_servers || []),
+    ...(source.exclude_protocols || []).map(protocolLabel),
     ...(source.exclude || []).filter((s) => s.trim()).map((s) => '«' + s + '»'),
     ...(source.exclude_nodes?.length ? ['Узлы: ' + source.exclude_nodes.length] : []),
   ]
@@ -91,7 +121,7 @@ export function cleanSource(source) {
   sub.url = sub.url.trim()
   if (sub.tag?.trim()) sub.tag = sub.tag.trim()
   else delete sub.tag
-  for (const key of ['exclude', 'exclude_nodes', 'exclude_protocols', 'exclude_countries', 'exclude_cities']) {
+  for (const key of ['exclude', 'exclude_nodes', 'exclude_protocols', 'exclude_countries', 'exclude_cities', 'exclude_servers']) {
     if (sub[key]) sub[key] = sub[key].map((value) => value.trim()).filter(Boolean)
     if (!sub[key]?.length) delete sub[key]
   }
