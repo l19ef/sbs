@@ -38,22 +38,26 @@ sbs serve config.json --port 443 --tls-cert cert.pem --tls-key key.pem
   "tls_key": "/path/to/key.pem",
   "port": 443,
   "subscriptions": [
-    { "tag": "alice-main", "url": "https://example.com/sub-alice" },
-    { "tag": "bob-main",   "url": "https://example.com/sub-bob" },
-    { "tag": "shared",     "url": "https://example.com/sub-shared", "emojify": true }
+    { "tag": "shared", "url": "https://example.com/sub-shared", "emojify": true }
   ],
   "templates": [
     {
       "tag": "Alice",
       "path": "template.json",
       "token": "token-alice",
-      "subscriptions": ["alice-main", "shared"]
+      "subscriptions": [
+        "shared",
+        { "url": "https://example.com/sub-alice", "emojify": true }
+      ]
     },
     {
       "tag": "Bob",
       "path": "template.json",
       "token": "token-bob",
-      "subscriptions": ["bob-main"]
+      "subscriptions": [
+        { "tag": "personal", "url": "https://example.com/sub-bob" },
+        "shared"
+      ]
     }
   ]
 }
@@ -76,10 +80,10 @@ Validation rules for effective serve config (JSON + CLI flags):
 
 - `tls_cert` and `tls_key` are required in the final merged config
 - `port` must be in range `0..65535` (`0` means random free port)
-- each subscription must define a non-empty `tag` and `url`; tags must be unique
+- every subscription requires a non-empty `url`. Top-level subscriptions also require a `tag`. Tags must be unique in the top-level list and within each client’s selected subscriptions
 - at least one template is required
 - each template must define non-empty `tag`, `path`, and `token`; tokens must be unique
-- subscription tags listed in a template must be defined in the top-level `subscriptions`
+- in `templates[].subscriptions`, a string selects a top-level subscription by tag. An object defines a subscription for that client and accepts the same options as a top-level subscription. Its `tag` is optional when using `["*"]` in the template. Give it a tag to select it by name. Different clients can use the same local tag for different URLs
 
 ## Template format
 

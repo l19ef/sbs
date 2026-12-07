@@ -35,10 +35,11 @@ type HostConfig struct {
 }
 
 type TemplateConfig struct {
-	Tag           string   `json:"tag"`
-	Path          string   `json:"path"`
-	Token         string   `json:"token"`
-	Subscriptions []string `json:"subscriptions,omitempty"`
+	Tag                   string            `json:"tag"`
+	Path                  string            `json:"path"`
+	Token                 string            `json:"token"`
+	Subscriptions         []json.RawMessage `json:"subscriptions,omitempty"`
+	resolvedSubscriptions []builder.SubscriptionSource
 }
 
 func main() {
@@ -136,16 +137,8 @@ func prepareConfig(cfg *HostConfig, previous *serverConfig) (*serverConfig, erro
 		}
 		next.cert = &cert
 	}
-	subsByTag := make(map[string]builder.SubscriptionSource, len(cfg.Subscriptions))
-	for _, sub := range cfg.Subscriptions {
-		subsByTag[sub.Tag] = sub
-	}
-
 	for _, tmpl := range cfg.Templates {
-		subs := make([]builder.SubscriptionSource, 0, len(tmpl.Subscriptions))
-		for _, tag := range tmpl.Subscriptions {
-			subs = append(subs, subsByTag[tag])
-		}
+		subs := tmpl.resolvedSubscriptions
 		if previous != nil {
 			old := previous.templates[tmpl.Token]
 			if old != nil && old.path == tmpl.Path && reflect.DeepEqual(old.subscriptions, subs) {
@@ -424,21 +417,19 @@ func validateHostConfig(cfg *HostConfig) error {
 		return fmt.Errorf("at least one template is required")
 	}
 
-	subsByTag := make(map[string]struct{}, len(cfg.Subscriptions))
+	subsByTag := make(map[string]builder.SubscriptionSource, len(cfg.Subscriptions))
 	for i := range cfg.Subscriptions {
 		sub := &cfg.Subscriptions[i]
-		sub.Tag = strings.TrimSpace(sub.Tag)
-		sub.URL = strings.TrimSpace(sub.URL)
-		if sub.Tag == "" {
-			return fmt.Errorf("subscription tag cannot be empty")
+		if err := validateSubscription(sub); err != nil {
+			return err
 		}
-		if sub.URL == "" {
-			return fmt.Errorf("subscription %q must define url", sub.Tag)
+		if sub.Tag == "" {
+			return fmt.Errorf("shared subscription tag cannot be empty")
 		}
 		if _, exists := subsByTag[sub.Tag]; exists {
 			return fmt.Errorf("duplicate subscription tag %q", sub.Tag)
 		}
-		subsByTag[sub.Tag] = struct{}{}
+		subsByTag[sub.Tag] = *sub
 	}
 
 	seenTokens := make(map[string]struct{}, len(cfg.Templates))
@@ -462,11 +453,11 @@ func validateHostConfig(cfg *HostConfig) error {
 		}
 		seenTokens[tmpl.Token] = struct{}{}
 
-		for _, tag := range tmpl.Subscriptions {
-			if _, exists := subsByTag[tag]; !exists {
-				return fmt.Errorf("template %s: subscription tag %q is not defined", tmpl.Path, tag)
-			}
+		subs, err := resolveClientSubscriptions(tmpl.Subscriptions, subsByTag)
+		if err != nil {
+			return fmt.Errorf("template %q: %w", tmpl.Tag, err)
 		}
+		tmpl.resolvedSubscriptions = subs
 	}
 
 	return nil

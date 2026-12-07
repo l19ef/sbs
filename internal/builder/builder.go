@@ -36,11 +36,28 @@ func BuildWithOptions(templateData []byte, baseDir string, loader SubscriptionCo
 		return nil, err
 	}
 
+	// Reserve explicit tags first so generated names cannot shadow them.
 	for _, sub := range options.Subscriptions {
+		if sub.Tag == "" {
+			continue
+		}
 		if _, exists := subscriptionByTag[sub.Tag]; exists {
 			return nil, fmt.Errorf("subscription tag %q is defined in both template and client config", sub.Tag)
 		}
 		subscriptionByTag[sub.Tag] = sub
+	}
+	nextID := 1
+	for _, sub := range options.Subscriptions {
+		if sub.Tag == "" {
+			for {
+				sub.Tag = fmt.Sprintf("personal-%d", nextID)
+				nextID++
+				if _, exists := subscriptionByTag[sub.Tag]; !exists {
+					break
+				}
+			}
+			subscriptionByTag[sub.Tag] = sub
+		}
 		tagOrder = append(tagOrder, sub.Tag)
 	}
 

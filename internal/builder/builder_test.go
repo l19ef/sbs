@@ -336,15 +336,15 @@ func TestBuildWildcardExpandsExternalSubscriptions(t *testing.T) {
 
 	result, err := BuildWithOptions(template, t.TempDir(), stubLoader{
 		payloads: map[string]string{
-			"sub-a": "trojan://secret@a.example.com:443#node-a",
-			"sub-b": "trojan://secret@b.example.com:443#node-b",
-			"sub-c": "trojan://secret@c.example.com:443#node-c",
+			"personal-2": "trojan://secret@a.example.com:443#node-a",
+			"personal-1": "trojan://secret@b.example.com:443#node-b",
+			"personal-3": "trojan://secret@c.example.com:443#node-c",
 		},
 	}, BuildOptions{
 		Subscriptions: []SubscriptionSource{
-			{Tag: "sub-a", URL: "https://example.com/a"},
-			{Tag: "sub-b", URL: "https://example.com/b"},
-			{Tag: "sub-c", URL: "https://example.com/c"},
+			{URL: "https://example.com/a"},
+			{Tag: "personal-1", URL: "https://example.com/b"},
+			{URL: "https://example.com/c"},
 		},
 	})
 	if err != nil {

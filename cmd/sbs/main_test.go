@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -73,14 +74,14 @@ func TestValidateHostConfig(t *testing.T) {
 				cfg.Subscriptions = []builder.SubscriptionSource{
 					{Tag: "sub-a", URL: "https://example.com/a"},
 				}
-				cfg.Templates[0].Subscriptions = []string{"sub-a"}
+				cfg.Templates[0].Subscriptions = []json.RawMessage{json.RawMessage(`"sub-a"`)}
 			},
 			wantErr: false,
 		},
 		{
 			name: "subscription tag referenced but not defined",
 			mutate: func(cfg *HostConfig) {
-				cfg.Templates[0].Subscriptions = []string{"undefined-tag"}
+				cfg.Templates[0].Subscriptions = []json.RawMessage{json.RawMessage(`"undefined-tag"`)}
 			},
 			wantErr: true,
 		},
@@ -287,4 +288,46 @@ func TestServerReloadKeepsLastWorkingConfig(t *testing.T) {
 	}
 	check("new", http.StatusOK)
 	check("old", http.StatusNotFound)
+}
+
+func TestClientSubscriptions(t *testing.T) {
+	cfg, err := parseHostConfig([]byte(`{
+        "subscriptions":[{"tag":"common","url":"https://example.com/shared"}],
+        "templates":[
+            {"tag":"Alice","path":"client.json","token":"a","subscriptions":["common",{"tag":" own ","url":" https://example.com/a ","emojify":true,"exclude":["ads"]}]},
+            {"tag":"Bob","path":"client.json","token":"b","subscriptions":[{"tag":"own","url":"https://example.com/b"},"common",{"url":"https://example.com/c"},{"url":"https://example.com/d"}]}
+        ]
+    }`), HostConfig{TLSCert: "cert", TLSKey: "key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared := builder.SubscriptionSource{Tag: "common", URL: "https://example.com/shared"}
+	want := [][]builder.SubscriptionSource{
+		{shared, {Tag: "own", URL: "https://example.com/a", Emojify: true, Exclude: []string{"ads"}}},
+		{{Tag: "own", URL: "https://example.com/b"}, shared, {URL: "https://example.com/c"}, {URL: "https://example.com/d"}},
+	}
+	for i, tmpl := range cfg.Templates {
+		if !reflect.DeepEqual(tmpl.resolvedSubscriptions, want[i]) {
+			t.Errorf("%s subscriptions = %#v, want %#v", tmpl.Tag, tmpl.resolvedSubscriptions, want[i])
+		}
+	}
+}
+
+func TestRejectInvalidClientSubscriptions(t *testing.T) {
+	for _, entries := range []string{
+		`[null]`, `[5]`, `[{}]`, `[{"tag":"own"}]`, `[{"url":" " }]`,
+		`[{"tag":"own","url":"u","typo":1}]`,
+		`["common",{"tag":"common","url":"another"}]`,
+		`[{"tag":"own","url":"a"},{"tag":"own","url":"b"}]`,
+		`["own"]`, // An inline tag from a different client is not a shared tag.
+	} {
+		t.Run(entries, func(t *testing.T) {
+			data := `{"subscriptions":[{"tag":"common","url":"shared"}],"templates":[
+                {"tag":"first","token":"a","path":"t","subscriptions":[{"tag":"own","url":"a"}]},
+                {"tag":"second","token":"b","path":"t","subscriptions":` + entries + `}]}`
+			if _, err := parseHostConfig([]byte(data), HostConfig{TLSCert: "cert", TLSKey: "key"}); err == nil {
+				t.Fatal("expected invalid client subscription to fail")
+			}
+		})
+	}
 }
