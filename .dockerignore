@@ -8,3 +8,10 @@
 !ui/index.html
 !ui/vite.config.js
 !ui/src/**
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.log

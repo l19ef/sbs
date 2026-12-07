@@ -1,4 +1,6 @@
 .env
+.env.*
+!.env.example
 
 .gocache
 
@@ -6,6 +8,19 @@
 
 *.tokens.json
 *.tokens.json.lock
+/tokens.json
+/tokens.json.lock
+/config.json
+/output.json
+
+*.pem
+*.key
+*.p12
+*.pfx
+*.log
+
+/compose.override.yaml
+/compose.override.yml
 
 /ui/node_modules/
 
