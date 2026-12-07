@@ -1,0 +1,17 @@
+services:
+  sbs:
+    group_add:
+      - "${SBS_CERT_GID:?Set SBS_CERT_GID to the group ID of the TLS private key}"
+    volumes:
+      - type: bind
+        source: /etc/letsencrypt/live/${SBS_CERT_NAME:-${SBS_HOSTNAME:?Set SBS_HOSTNAME or SBS_CERT_NAME}}
+        target: /etc/letsencrypt/live/${SBS_CERT_NAME:-${SBS_HOSTNAME}}
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /etc/letsencrypt/archive/${SBS_CERT_NAME:-${SBS_HOSTNAME:?Set SBS_HOSTNAME or SBS_CERT_NAME}}
+        target: /etc/letsencrypt/archive/${SBS_CERT_NAME:-${SBS_HOSTNAME}}
+        read_only: true
+        bind:
+          create_host_path: false

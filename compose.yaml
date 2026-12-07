@@ -1,0 +1,20 @@
+services:
+  sbs:
+    container_name: sbs
+    build: .
+    restart: unless-stopped
+    network_mode: host
+    user: "${SBS_USER:-1000:1000}"
+    command:
+      - serve
+      - "${SBS_CONFIG_FILE:-config.json}"
+      - --hostname
+      - "${SBS_HOSTNAME:-}"
+      - --console-port
+      - "${SBS_CONSOLE_PORT:-8888}"
+      - --tokens-file
+      - /var/lib/sbs/tokens.json
+    volumes:
+      - ./config:/etc/sbs
+      - ./state:/var/lib/sbs
+      - /etc/localtime:/etc/localtime:ro

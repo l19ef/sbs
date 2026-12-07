@@ -1,0 +1,10 @@
+**
+!Dockerfile
+!go.mod
+!go.sum
+!cmd/sbs/*.go
+!internal/builder/*.go
+!ui/package*.json
+!ui/index.html
+!ui/vite.config.js
+!ui/src/**

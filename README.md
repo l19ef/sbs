@@ -10,6 +10,27 @@ The host config and token files accept `//` line comments, `/* ... */` block com
 go build ./cmd/sbs
 ```
 
+### Docker Compose on Linux
+
+Run these commands once in the repository to prepare the local directories and settings:
+
+```sh
+mkdir -p config state
+cp -n .env.example .env
+```
+
+Set `SBS_HOSTNAME` in `.env` to the hostname used in client URLs and `SBS_USER` to your numeric UID and GID (`id -u` and `id -g`). Place the host config at `./config/config.json` and its templates in `./config/`. Paths such as `whitelist.json` in the host config resolve under `/etc/sbs` inside the container. The editor needs write access to this directory. Generated tokens are stored at `./state/tokens.json`. To keep existing generated client URLs when migrating, copy the active token file there before the first start. Git ignores both directories and `.env`.
+
+For TLS, put the certificate and key in `./config/` and use their relative paths, or enable the Let's Encrypt override in `.env` to use existing `/etc/letsencrypt/live/<name>/...` paths. The override mounts that certificate’s live and archive directories read-only. Set `SBS_CERT_GID` to the numeric group that can read the key (check with `stat -Lc %g /etc/letsencrypt/live/<name>/privkey.pem`). The certificate name defaults to `SBS_HOSTNAME`.
+
+Start the service, or rebuild and replace it after editing Go or Vue code:
+
+```sh
+docker compose up -d --build
+```
+
+The container appears as `sbs` in `docker ps`. Use `docker compose logs -f sbs` to follow its output. Compose uses the host network, so the public HTTPS port comes from the config and the console stays on `127.0.0.1:8888` for SSH forwarding. On first switching from a native instance, stop that instance before starting Compose on the same ports. The restart policy is `unless-stopped`.
+
 ## Commands
 
 ### generate
