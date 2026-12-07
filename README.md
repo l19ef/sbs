@@ -224,7 +224,7 @@ The console displays `us-slc` as Солт-Лейк-Сити, `us-nyc` as Нью-
 
 #### Emoji tags
 
-With `"emojify": true`, country codes are converted to flag emojis:
+With `"emojify": true`, SBS adds the country flag to names with a recognized country prefix and uses 🏳️‍🌈 when the country is unknown.
 
 | Tag | Result |
 |-----|--------|
@@ -232,6 +232,7 @@ With `"emojify": true`, country codes are converted to flag emojis:
 | JP-Tokyo | 🇯🇵 JP-Tokyo |
 | DE Germany | 🇩🇪 DE Germany |
 | 🇺🇸 xeo us-slc | 🇺🇸 xeo us-slc |
+| Node 01 | 🏳️‍🌈 Node 01 |
 
 ### Supported protocols
 

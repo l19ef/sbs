@@ -175,21 +175,12 @@ func fallbackTag(prefix, protocol string, index int) string {
 func postProcessOutbounds(outbounds []Outbound, options BuildOptions) []Outbound {
 	filtered := dedupeOutbounds(outbounds)
 	filtered = filterOutbounds(filtered, options)
-	filtered = ensureTagUniqueness(filtered)
-	if !options.Emojify {
-		return filtered
-	}
-
-	for i, outbound := range filtered {
-		tag := outbound.Tag
-		if tag == "" {
-			continue
-		}
-		if emojified, ok := emojifyTag(tag); ok {
-			filtered[i].Tag = emojified
+	if options.Emojify {
+		for i, outbound := range filtered {
+			filtered[i].Tag = emojifyTag(outbound.Tag)
 		}
 	}
-	return filtered
+	return ensureTagUniqueness(filtered)
 }
 
 func dedupeOutbounds(outbounds []Outbound) []Outbound {
@@ -312,6 +303,13 @@ func normalizeCountry(code string) string {
 }
 
 func tagCountry(tag string) string {
+	if code := flagCountryPrefix(tag); code != "" {
+		return code
+	}
+	return textCountryPrefix(tag)
+}
+
+func flagCountryPrefix(tag string) string {
 	const regionalA, regionalZ = '🇦', '🇿'
 	first, n := utf8.DecodeRuneInString(tag)
 	if first >= regionalA && first <= regionalZ {
@@ -319,9 +317,8 @@ func tagCountry(tag string) string {
 		if second >= regionalA && second <= regionalZ {
 			return normalizeCountry(string([]rune{'A' + first - regionalA, 'A' + second - regionalA}))
 		}
-		return ""
 	}
-	return textCountryPrefix(tag)
+	return ""
 }
 
 func tagCity(tag, country string) string {
@@ -341,12 +338,16 @@ func textCountryPrefix(tag string) string {
 	return normalizeCountry(match[1])
 }
 
-func emojifyTag(tag string) (string, bool) {
+func emojifyTag(tag string) string {
+	const unknownCountryFlag = "🏳️‍🌈"
+	if tag == "" || strings.HasPrefix(tag, unknownCountryFlag) || flagCountryPrefix(tag) != "" {
+		return tag
+	}
 	flag, ok := countryCodeToFlag(textCountryPrefix(tag))
 	if !ok {
-		return "", false
+		flag = unknownCountryFlag
 	}
-	return flag + " " + tag, true
+	return flag + " " + tag
 }
 
 func countryCodeToFlag(code string) (string, bool) {

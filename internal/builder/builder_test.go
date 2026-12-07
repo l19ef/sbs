@@ -449,11 +449,12 @@ func TestParseSubscriptionContentParsesSupportedProtocols(t *testing.T) {
 	}
 }
 
-func TestParseSubscriptionContentEmojifiesRecognizedCountryPrefix(t *testing.T) {
+func TestParseSubscriptionContentEmojifiesTags(t *testing.T) {
 	outbounds, err := parseSubscriptionContent([]byte(stringsJoinLines(
 		"trojan://secret@example.com:443#US-SLC%20/%20Trojan",
 		"trojan://secret@example.com:443#Node%20Trojan",
 		"trojan://secret@example.com:443#UK%20/%20Trojan",
+		"trojan://secret@other.test:443#🏳️‍🌈%20Node%20Trojan",
 	)), "remote", BuildOptions{Emojify: true})
 	if err != nil {
 		t.Fatalf("parse subscription content: %v", err)
@@ -462,11 +463,14 @@ func TestParseSubscriptionContentEmojifiesRecognizedCountryPrefix(t *testing.T) 
 	if got := outbounds[0].Tag; got != "🇺🇸 US-SLC / Trojan" {
 		t.Fatalf("unexpected emojified US tag: %#v", got)
 	}
-	if got := outbounds[1].Tag; got != "Node Trojan" {
+	if got := outbounds[1].Tag; got != "🏳️‍🌈 Node Trojan" {
 		t.Fatalf("unexpected non-country tag: %#v", got)
 	}
 	if got := outbounds[2].Tag; got != "🇬🇧 UK / Trojan" {
 		t.Fatalf("unexpected emojified UK tag: %#v", got)
+	}
+	if got := outbounds[3].Tag; got != "🏳️‍🌈 Node Trojan (2)" {
+		t.Fatalf("unexpected tag for already flagged node: %q", got)
 	}
 }
 
