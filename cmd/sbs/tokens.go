@@ -3,7 +3,6 @@ package main
 import (
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"log"
 	"math/big"
@@ -13,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/gofrs/flock"
+	"github.com/tailscale/hujson"
 )
 
 // configPath is the absolute host config path. Its digest keeps independent
@@ -85,22 +85,34 @@ func generateToken() (string, error) {
 	return string(token[:]), nil
 }
 
-func readTokens(path string) (map[string]string, error) {
-	tokens := make(map[string]string)
+// Keep the syntax tree as well as the lookup map so adding a token
+// preserves comments in a user-edited file.
+func readTokens(path string) (map[string]string, hujson.Value, error) {
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return nil, nil
+		return nil, hujson.Value{}, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, hujson.Value{}, err
 	}
-	if err := json.Unmarshal(data, &tokens); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", path, err)
+	doc, err := hujson.Parse(data)
+	if err != nil {
+		return nil, doc, fmt.Errorf("parse %s: %w", path, err)
 	}
-	if tokens == nil {
-		return nil, fmt.Errorf("%s must contain a JSON object", path)
+	obj, ok := doc.Value.(*hujson.Object)
+	if !ok {
+		return nil, doc, fmt.Errorf("%s must contain a JSON object", path)
 	}
-	return tokens, nil
+	tokens := make(map[string]string, len(obj.Members))
+	for _, member := range obj.Members {
+		tag := member.Name.Value.(hujson.Literal).String()
+		token, ok := member.Value.Value.(hujson.Literal)
+		if !ok || token.Kind() != '"' {
+			return nil, doc, fmt.Errorf("token for template %q in %s must be a string", tag, path)
+		}
+		tokens[tag] = token.String()
+	}
+	return tokens, doc, nil
 }
 
 func resolveTokens(path, legacy string, templates []TemplateConfig) error {
@@ -118,7 +130,7 @@ func resolveTokens(path, legacy string, templates []TemplateConfig) error {
 		return nil
 	}
 
-	tokens, err := readTokens(path)
+	tokens, doc, err := readTokens(path)
 	if err != nil {
 		return err
 	}
@@ -134,12 +146,12 @@ func resolveTokens(path, legacy string, templates []TemplateConfig) error {
 			return fmt.Errorf("lock token store: %w", err)
 		}
 		defer lock.Unlock()
-		tokens, err = readTokens(path)
+		tokens, doc, err = readTokens(path)
 		if err != nil {
 			return err
 		}
 		if tokens == nil && legacy != "" {
-			tokens, err = readTokens(legacy)
+			tokens, doc, err = readTokens(legacy)
 			if err != nil {
 				return err
 			}
@@ -147,6 +159,7 @@ func resolveTokens(path, legacy string, templates []TemplateConfig) error {
 		}
 		if tokens == nil {
 			tokens = make(map[string]string)
+			doc = hujson.Value{Value: &hujson.Object{}}
 		}
 		break
 	}
@@ -159,6 +172,11 @@ func resolveTokens(path, legacy string, templates []TemplateConfig) error {
 				return fmt.Errorf("generate token: %w", err)
 			}
 			tokens[t.Tag] = token
+			obj := doc.Value.(*hujson.Object)
+			obj.Members = append(obj.Members, hujson.ObjectMember{
+				Name:  hujson.Value{BeforeExtra: hujson.Extra("\n"), Value: hujson.String(t.Tag)},
+				Value: hujson.Value{Value: hujson.String(token)},
+			})
 			changed = true
 		}
 		if strings.TrimSpace(token) == "" {
@@ -171,11 +189,8 @@ func resolveTokens(path, legacy string, templates []TemplateConfig) error {
 		t.Token = token
 	}
 	if changed {
-		data, err := json.MarshalIndent(tokens, "", "  ")
-		if err != nil {
-			return err
-		}
-		if err := writeAtomically(path, append(data, '\n')); err != nil {
+		doc.Format()
+		if err := writeAtomically(path, doc.Pack()); err != nil {
 			return fmt.Errorf("save %s: %w", path, err)
 		}
 	}

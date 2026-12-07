@@ -2,6 +2,8 @@
 
 CLI tool for generating sing-box configurations from templates with subscription support.
 
+The host config, sing-box templates, and token files accept `//` line comments, `/* ... */` block comments, and a trailing comma after the last array element or object member. This works with the existing `.json` filenames. Generated configs and HTTP responses use standard JSON.
+
 ## Installation
 
 ```bash
@@ -32,13 +34,14 @@ sbs serve config.json --port 443 --tls-cert cert.pem --tls-key key.pem
 
 `config.json` example:
 
-```json
+```jsonc
 {
   "tls_cert": "/path/to/cert.pem",
   "tls_key": "/path/to/key.pem",
   "port": 443,
+  // Both clients use this subscription.
   "subscriptions": [
-    { "tag": "shared", "url": "https://example.com/sub-shared", "emojify": true }
+    { "tag": "shared", "url": "https://example.com/sub-shared", "emojify": true },
   ],
   "templates": [
     {

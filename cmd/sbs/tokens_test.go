@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -26,7 +27,7 @@ func TestPersistGeneratedTokens(t *testing.T) {
 	if first.err != nil || second.err != nil {
 		t.Fatalf("token generation failed: %v / %v", first.err, second.err)
 	}
-	stored, err := readTokens(path)
+	stored, _, err := readTokens(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +112,7 @@ func TestMigrateAndOverrideTokenFile(t *testing.T) {
 	if err := server.loadTokens(path, clients); err != nil {
 		t.Fatal(err)
 	}
-	stored, err := readTokens(server.tokenPath)
+	stored, _, err := readTokens(server.tokenPath)
 	if err != nil || clients[0].Token != "legacy" || stored["inactive"] != "keep" {
 		t.Fatal("expected all legacy entries in state file")
 	}
@@ -131,5 +132,34 @@ func TestMigrateAndOverrideTokenFile(t *testing.T) {
 	}
 	if clients[0].Token == "legacy" || server.tokenPath != filepath.Join(dir, "tokens.json") {
 		t.Fatal("expected independent portable token file in working directory")
+	}
+}
+
+func TestAddingTokenPreservesComments(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tokens.json")
+	data := `// managed clients
+{
+    "alice": "a//b/*literal*/,}", /* Alice's token */
+}
+`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	clients := []TemplateConfig{{Tag: "alice"}, {Tag: "bob"}}
+	if err := resolveTokens(path, "", clients); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, comment := range []string{"// managed clients", "/* Alice's token */"} {
+		if !strings.Contains(string(saved), comment) {
+			t.Errorf("lost comment %q", comment)
+		}
+	}
+	tokens, _, err := readTokens(path)
+	if err != nil || tokens["alice"] != "a//b/*literal*/,}" || tokens["bob"] == "" {
+		t.Fatal("failed to preserve existing token or save generated one", err)
 	}
 }

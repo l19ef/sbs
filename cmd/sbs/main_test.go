@@ -143,7 +143,7 @@ func TestParseHostConfigRejectsUnknownFields(t *testing.T) {
   "tls_cert": "cert.pem",
   "tls_key": "key.pem",
   "templates": [{"path": "template.json", "token": "t1"}],
-  "unknown": true
+  "unknown": true, // unknown fields still fail validation
 }`)
 	_, err := parseHostConfig(content, HostConfig{})
 	if err == nil {
@@ -188,8 +188,8 @@ func writeTemplateFixture(t *testing.T) string {
 	path := filepath.Join(t.TempDir(), "template.json")
 	content := []byte(`{
   "outbounds": [
-    {"tag": "direct", "type": "direct"}
-  ]
+    {"tag": "direct", "type": "direct",}, // default route
+  ],
 }
 `)
 
@@ -277,7 +277,7 @@ func TestServerReloadKeepsLastWorkingConfig(t *testing.T) {
 	check(generated, http.StatusOK)
 	check("old", http.StatusNotFound)
 	store := s.tokensFile
-	if err := writeAtomically(store, []byte(`{"alice":"custom"}`)); err != nil {
+	if err := writeAtomically(store, []byte(`{/* manual rotation */ "alice":"custom",}`)); err != nil {
 		t.Fatal(err)
 	}
 	if err := reload(); err != nil {
@@ -320,7 +320,8 @@ func TestServerReloadKeepsLastWorkingConfig(t *testing.T) {
 
 func TestClientSubscriptions(t *testing.T) {
 	cfg, err := parseHostConfig([]byte(`{
-        "subscriptions":[{"tag":"common","url":"https://example.com/shared"}],
+        /* Available to both clients */
+        "subscriptions":[{"tag":"common","url":"https://example.com/shared",},],
         "templates":[
             {"tag":"Alice","path":"client.json","token":"a","subscriptions":["common",{"tag":" own ","url":" https://example.com/a ","emojify":true,"exclude":["ads"]}]},
             {"tag":"Bob","path":"client.json","token":"b","subscriptions":[{"tag":"own","url":"https://example.com/b"},"common",{"url":"https://example.com/c"},{"url":"https://example.com/d"}]}

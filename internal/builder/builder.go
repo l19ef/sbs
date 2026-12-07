@@ -1,10 +1,13 @@
 package builder
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/tailscale/hujson"
 )
 
 func BuildFromFile(path string) ([]byte, error) {
@@ -26,8 +29,13 @@ func Build(templateData []byte, baseDir string, loader SubscriptionContentLoader
 }
 
 func BuildWithOptions(templateData []byte, baseDir string, loader SubscriptionContentLoader, options BuildOptions) ([]byte, error) {
+	// Standardize can modify its input. Callers may reuse the template bytes.
+	data, err := hujson.Standardize(bytes.Clone(templateData))
+	if err != nil {
+		return nil, fmt.Errorf("parse template json: %w", err)
+	}
 	raw := map[string]any{}
-	if err := json.Unmarshal(templateData, &raw); err != nil {
+	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("parse template json: %w", err)
 	}
 

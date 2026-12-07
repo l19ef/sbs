@@ -23,6 +23,7 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/spf13/cobra"
+	"github.com/tailscale/hujson"
 
 	"sb-config-manager/internal/builder"
 )
@@ -92,14 +93,15 @@ func main() {
 }
 
 func parseHostConfig(data []byte, overrides HostConfig) (*HostConfig, error) {
+	data, err := hujson.Standardize(data)
+	if err != nil {
+		return nil, fmt.Errorf("parse config: %w", err)
+	}
 	var cfg HostConfig
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&cfg); err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
-	}
-	if err := dec.Decode(&struct{}{}); err != io.EOF {
-		return nil, fmt.Errorf("parse config: unexpected trailing content")
 	}
 
 	if overrides.TLSCert != "" {
