@@ -11,6 +11,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -37,17 +38,18 @@ type HostConfig struct {
 type TemplateConfig struct {
 	Tag                   string            `json:"tag"`
 	Path                  string            `json:"path"`
-	Token                 string            `json:"token"`
+	Token                 string            `json:"token,omitempty"`
 	Subscriptions         []json.RawMessage `json:"subscriptions,omitempty"`
 	resolvedSubscriptions []builder.SubscriptionSource
 }
 
 func main() {
 	var (
-		port     int
-		tlsCert  string
-		tlsKey   string
-		hostname string
+		port       int
+		tlsCert    string
+		tlsKey     string
+		hostname   string
+		tokensFile string
 	)
 
 	serveCmd := &cobra.Command{
@@ -55,10 +57,11 @@ func main() {
 		Short: "Start config server",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runServer(args[0], hostname, HostConfig{Port: port, TLSCert: tlsCert, TLSKey: tlsKey})
+			return runServer(args[0], hostname, tokensFile, HostConfig{Port: port, TLSCert: tlsCert, TLSKey: tlsKey})
 		},
 	}
 
+	serveCmd.Flags().StringVar(&tokensFile, "tokens-file", "", "Token storage path (defaults to the state directory)")
 	serveCmd.Flags().IntVarP(&port, "port", "p", 0, "Port to listen on")
 	serveCmd.Flags().StringVar(&tlsCert, "tls-cert", "", "TLS certificate path")
 	serveCmd.Flags().StringVar(&tlsKey, "tls-key", "", "TLS private key path")
@@ -152,11 +155,13 @@ func prepareConfig(cfg *HostConfig, previous *serverConfig) (*serverConfig, erro
 }
 
 type configServer struct {
-	current   atomic.Pointer[serverConfig]
-	server    *http.Server
-	listener  net.Listener
-	serveDone <-chan error
-	applied   []byte
+	tokensFile string // CLI override
+	tokenPath  string // active path monitored for changes
+	watcher    *fsnotify.Watcher
+	current    atomic.Pointer[serverConfig]
+	server     *http.Server
+	listener   net.Listener
+	serveDone  <-chan error
 }
 
 func (s *configServer) serveConfig(w http.ResponseWriter, r *http.Request) {
@@ -208,7 +213,7 @@ func printURLs(cfg *HostConfig, hostname string, listenPort int) {
 	}
 	fmt.Println("URLs:")
 	for _, tmpl := range cfg.Templates {
-		fmt.Printf("  %-*s https://%s/config?token=%s\n", maxTagLen+1, tmpl.Tag+":", urlHost, tmpl.Token)
+		fmt.Printf("  %-*s https://%s/config?token=%s\n", maxTagLen+1, tmpl.Tag+":", urlHost, url.QueryEscape(tmpl.Token))
 	}
 }
 
@@ -232,12 +237,15 @@ func (s *configServer) reload(path, hostname string, overrides HostConfig) error
 		return err
 	}
 	previous := s.current.Load()
-	if previous != nil && bytes.Equal(data, s.applied) {
-		return nil
-	}
 	cfg, err := parseHostConfig(data, overrides)
 	if err != nil {
 		return err
+	}
+	if err := s.loadTokens(path, cfg.Templates); err != nil {
+		return fmt.Errorf("resolve client tokens: %w", err)
+	}
+	if previous != nil && reflect.DeepEqual(previous.host, cfg) {
+		return nil
 	}
 	next, err := prepareConfig(cfg, previous)
 	if err != nil {
@@ -253,7 +261,6 @@ func (s *configServer) reload(path, hostname string, overrides HostConfig) error
 	}
 
 	s.current.Store(next)
-	s.applied = data
 	if changePort {
 		old := s.listener
 		s.listener = newListener
@@ -268,7 +275,7 @@ func (s *configServer) reload(path, hostname string, overrides HostConfig) error
 	return nil
 }
 
-func runServer(path, hostname string, overrides HostConfig) error {
+func runServer(path, hostname, tokensFile string, overrides HostConfig) error {
 	path, err := filepath.Abs(path)
 	if err != nil {
 		return fmt.Errorf("resolve config path: %w", err)
@@ -284,6 +291,8 @@ func runServer(path, hostname string, overrides HostConfig) error {
 	}
 
 	s := newConfigServer()
+	s.tokensFile = tokensFile
+	s.watcher = watcher
 	if err := s.reload(path, hostname, overrides); err != nil {
 		return fmt.Errorf("load %s: %w", path, err)
 	}
@@ -304,7 +313,7 @@ running:
 			if !ok {
 				return errors.New("config watcher closed")
 			}
-			if event.Name == path {
+			if event.Name == path || event.Name == s.tokenPath {
 				// Editors can emit several events during a single save.
 				reloadAt = time.After(50 * time.Millisecond)
 			}
@@ -445,13 +454,12 @@ func validateHostConfig(cfg *HostConfig) error {
 		if tmpl.Path == "" {
 			return fmt.Errorf("template %q: path is required", tmpl.Tag)
 		}
-		if tmpl.Token == "" {
-			return fmt.Errorf("template %q: token is required", tmpl.Tag)
+		if tmpl.Token != "" {
+			if _, exists := seenTokens[tmpl.Token]; exists {
+				return fmt.Errorf("duplicate token for template %q", tmpl.Tag)
+			}
+			seenTokens[tmpl.Token] = struct{}{}
 		}
-		if _, exists := seenTokens[tmpl.Token]; exists {
-			return fmt.Errorf("duplicate template token %q", tmpl.Token)
-		}
-		seenTokens[tmpl.Token] = struct{}{}
 
 		subs, err := resolveClientSubscriptions(tmpl.Subscriptions, subsByTag)
 		if err != nil {

@@ -3,3 +3,6 @@
 .gocache
 
 /sbs
+
+*.tokens.json
+*.tokens.json.lock

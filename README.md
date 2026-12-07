@@ -53,7 +53,6 @@ sbs serve config.json --port 443 --tls-cert cert.pem --tls-key key.pem
     {
       "tag": "Bob",
       "path": "template.json",
-      "token": "token-bob",
       "subscriptions": [
         { "tag": "personal", "url": "https://example.com/sub-bob" },
         "shared"
@@ -63,7 +62,7 @@ sbs serve config.json --port 443 --tls-cert cert.pem --tls-key key.pem
 }
 ```
 
-The server watches the parent directory for filesystem events affecting `config.json`, including atomic replacement by an editor. Valid changes to templates, subscriptions, the port, and TLS paths take effect together. CLI flags keep their precedence on reload. If reading or applying the file fails, the server logs the error, keeps the previous configuration, and retries after one second.
+The server watches the directories containing the host config and its token file for changes, including atomic replacement by an editor. Valid changes to templates, subscriptions, the port, and TLS paths take effect together. CLI flags keep their precedence on reload. If reading or applying the file fails, the server logs the error, keeps the previous configuration, and retries after one second.
 
 On startup and after a successful reload, the server prints a URL for each template:
 
@@ -71,8 +70,48 @@ On startup and after a successful reload, the server prints a URL for each templ
 Config server running on https://example.com
 URLs:
   Alice: https://example.com/config?token=token-alice
-  Bob:   https://example.com/config?token=token-bob
+  Bob:   https://example.com/config?token=K8w2DnR7aZt4uCq6BjX9vGm3sLp5eFh1
 ```
+
+An explicit `templates[].token` takes precedence. If omitted, the server looks up the template’s `tag` in its token file. Each missing entry gets a cryptographically random 32-character alphanumeric token, saved atomically with owner-only permissions (0600 on Unix). The same client tag keeps its token across restarts and template reordering.
+
+#### Token storage
+
+| Installation | Token file location |
+|---|---|
+| User | Under `$XDG_STATE_HOME/sbs`, defaulting to `~/.local/state/sbs` |
+| systemd service | Under `$STATE_DIRECTORY` when supplied by systemd (the first directory if several are configured) |
+| Portable or container | Set `--tokens-file` to an exact path. This flag takes priority. Relative paths start at the working directory. |
+
+For a system service, add these lines to the unit:
+
+```ini
+[Service]
+StateDirectory=sbs
+StateDirectoryMode=0700
+```
+
+systemd creates `/var/lib/sbs` for the service user. The host config can stay in a read-only directory such as `/etc/sbs`.
+
+For a portable installation, run from the installation directory and move the token file together with the config:
+
+```sh
+./sbs serve ./config.json --tokens-file ./tokens.json
+```
+
+With the default location, the filename includes a digest of the absolute host config path. This gives independent configs separate tokens even when their client tags match. The server logs the exact token file path when it first needs it. If you move the config, pass the previous token file to `--tokens-file` to keep the same URLs.
+
+When the default state file is missing, the server imports existing entries from `<config-path>.tokens.json` if present. Subsequent edits belong in the state file. You can archive the old copy after verifying the migration.
+
+You can create or edit the file directly. Its values can be any non-empty token strings. For example, to set Bob’s token:
+
+```json
+{
+  "Bob": "my-custom-token"
+}
+```
+
+Saving a new token takes effect on reload and invalidates the old URL. Deleting an entry generates a replacement if the client still needs one. To rename a client and keep its URL, copy its entry under the new tag before changing the host config.
 
 If a build fails, the server logs the error and continues serving the last successfully generated config for that token.
 
@@ -82,7 +121,7 @@ Validation rules for effective serve config (JSON + CLI flags):
 - `port` must be in range `0..65535` (`0` means random free port)
 - every subscription requires a non-empty `url`. Top-level subscriptions also require a `tag`. Tags must be unique in the top-level list and within each client’s selected subscriptions
 - at least one template is required
-- each template must define non-empty `tag`, `path`, and `token`; tokens must be unique
+- each template requires a non-empty `tag` and `path`. Effective tokens must be unique, and templates using the token file must have distinct tags
 - in `templates[].subscriptions`, a string selects a top-level subscription by tag. An object defines a subscription for that client and accepts the same options as a top-level subscription. Its `tag` is optional when using `["*"]` in the template. Give it a tag to select it by name. Different clients can use the same local tag for different URLs
 
 ## Template format

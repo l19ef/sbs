@@ -41,7 +41,7 @@ func TestValidateHostConfig(t *testing.T) {
 		{name: "no templates", mutate: func(cfg *HostConfig) { cfg.Templates = nil }, wantErr: true},
 		{name: "empty template tag", mutate: func(cfg *HostConfig) { cfg.Templates[0].Tag = "" }, wantErr: true},
 		{name: "empty template path", mutate: func(cfg *HostConfig) { cfg.Templates[0].Path = "" }, wantErr: true},
-		{name: "empty template token", mutate: func(cfg *HostConfig) { cfg.Templates[0].Token = "" }, wantErr: true},
+		{name: "optional template token", mutate: func(cfg *HostConfig) { cfg.Templates[0].Token = "" }},
 		{
 			name: "duplicate template token",
 			mutate: func(cfg *HostConfig) {
@@ -232,6 +232,7 @@ func TestServerReloadKeepsLastWorkingConfig(t *testing.T) {
 	}
 	save()
 	s := newConfigServer()
+	s.tokensFile = filepath.Join(t.TempDir(), "tokens.json")
 	reload := func() error { return s.reload(path, "", overrides) }
 	if err := reload(); err != nil {
 		t.Fatal(err)
@@ -269,7 +270,34 @@ func TestServerReloadKeepsLastWorkingConfig(t *testing.T) {
 	checkRejected()
 	cfg.Templates[0].Token = ""
 	save()
-	checkRejected()
+	if err := reload(); err != nil {
+		t.Fatal(err)
+	}
+	generated := s.current.Load().host.Templates[0].Token
+	check(generated, http.StatusOK)
+	check("old", http.StatusNotFound)
+	store := s.tokensFile
+	if err := writeAtomically(store, []byte(`{"alice":"custom"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := reload(); err != nil {
+		t.Fatal(err)
+	}
+	check("custom", http.StatusOK)
+	check(generated, http.StatusNotFound)
+	if err := writeAtomically(store, []byte("{")); err != nil {
+		t.Fatal(err)
+	}
+	if err := reload(); err == nil {
+		t.Fatal("expected invalid token store to fail")
+	}
+	check("custom", http.StatusOK)
+	cfg.Templates[0].Token = "old"
+	save()
+	if err := reload(); err != nil {
+		t.Fatal(err)
+	}
+	check("custom", http.StatusNotFound)
 	cfg.Templates[0].Token = "new"
 	cfg.TLSKey = filepath.Join(dir, "missing-key")
 	save()
