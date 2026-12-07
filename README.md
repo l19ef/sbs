@@ -67,13 +67,13 @@ sbs serve config.json --port 443 --tls-cert cert.pem --tls-key key.pem
 
 The server watches the directories containing the host config and its token file for changes, including atomic replacement by an editor. Valid changes to templates, subscriptions, the port, and TLS paths take effect together. CLI flags keep their precedence on reload. If reading or applying the file fails, the server logs the error, keeps the previous configuration, and retries after one second.
 
-On startup and after a successful reload, the server prints a URL for each template:
+On startup and after a successful reload, the server logs a URL for each template. Each log entry goes to stderr with one local timestamp to millisecond precision. The profile list is a single entry. Timestamps appear gray in a terminal. Set `NO_COLOR=1` to disable color.
 
 ```
-Config server running on https://example.com
-URLs:
-  Alice: https://example.com/config?token=token-alice
-  Bob:   https://example.com/config?token=K8w2DnR7aZt4uCq6BjX9vGm3sLp5eFh1
+2026/12/07 21:10:48.071 Config server is listening at https://example.com (web console at http://127.0.0.1:8888)
+2026/12/07 21:10:48.072 URLs:
+                          Alice: https://example.com/config?token=token-alice
+                          Bob:   https://example.com/config?token=K8w2DnR7aZt4uCq6BjX9vGm3sLp5eFh1
 ```
 
 An explicit `templates[].token` takes precedence. If omitted, the server looks up the template’s `tag` in its token file. Each missing entry gets a cryptographically random 32-character alphanumeric token, saved atomically with owner-only permissions (0600 on Unix). The same client tag keeps its token across restarts and template reordering.

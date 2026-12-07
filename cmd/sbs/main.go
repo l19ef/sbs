@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/spf13/cobra"
@@ -47,6 +48,7 @@ type TemplateConfig struct {
 }
 
 func main() {
+	configureLogging()
 	var (
 		port        int
 		tlsCert     string
@@ -94,7 +96,10 @@ func main() {
 	}
 	rootCmd.AddCommand(serveCmd)
 	rootCmd.AddCommand(generateCmd)
-	cobra.CheckErr(rootCmd.Execute())
+	rootCmd.SetErr(log.Writer())
+	if err := rootCmd.Execute(); err != nil {
+		os.Exit(1)
+	}
 }
 
 func parseHostConfig(data []byte, overrides HostConfig) (*HostConfig, error) {
@@ -163,6 +168,7 @@ func prepareConfig(cfg *HostConfig, previous *serverConfig) (*serverConfig, erro
 }
 
 type configServer struct {
+	consoleURL string // empty when the local console is disabled
 	tokensFile string // CLI override
 	tokenPath  string // active path monitored for changes
 	watcher    *fsnotify.Watcher
@@ -216,19 +222,23 @@ func publicHost(hostname string, port int) string {
 	return host
 }
 
-func printURLs(cfg *HostConfig, hostname string, listenPort int) {
+func (s *configServer) logURLs(cfg *HostConfig, hostname string, listenPort int) {
 	urlHost := publicHost(hostname, listenPort)
-	fmt.Printf("Config server running on https://%s\n", urlHost)
+	message := "Config server is listening at https://" + urlHost
+	if s.consoleURL != "" {
+		message += " (web console at " + s.consoleURL + ")"
+	}
+	log.Print(message)
 	maxTagLen := 0
 	for _, tmpl := range cfg.Templates {
-		if len(tmpl.Tag) > maxTagLen {
-			maxTagLen = len(tmpl.Tag)
-		}
+		maxTagLen = max(maxTagLen, utf8.RuneCountInString(tmpl.Tag))
 	}
-	fmt.Println("URLs:")
+	var urls strings.Builder
+	urls.WriteString("URLs:")
 	for _, tmpl := range cfg.Templates {
-		fmt.Printf("  %-*s https://%s/config?token=%s\n", maxTagLen+1, tmpl.Tag+":", urlHost, url.QueryEscape(tmpl.Token))
+		fmt.Fprintf(&urls, "\n  %-*s https://%s/config?token=%s", maxTagLen+1, tmpl.Tag+":", urlHost, url.QueryEscape(tmpl.Token))
 	}
+	log.Print(urls.String())
 }
 
 func newConfigServer() *configServer {
@@ -305,7 +315,7 @@ func (s *configServer) applyConfig(path, hostname string, overrides HostConfig, 
 			old.Close()
 		}
 	}
-	printURLs(cfg, hostname, s.listener.Addr().(*net.TCPAddr).Port)
+	s.logURLs(cfg, hostname, s.listener.Addr().(*net.TCPAddr).Port)
 	return nil
 }
 
@@ -343,7 +353,7 @@ func runServer(path, hostname, tokensFile string, consolePort int, overrides Hos
 		editorDone = done
 		edits = editor.edits
 		go func() { done <- httpServer.Serve(listener) }()
-		log.Printf("web console: http://%s", listener.Addr())
+		s.consoleURL = "http://" + listener.Addr().String()
 	}
 	s.watcher = watcher
 	if err := s.reload(path, hostname, overrides); err != nil {
