@@ -2,9 +2,15 @@ package main
 
 import (
 	"bytes"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -131,19 +137,14 @@ func TestGenerateWritesToStdoutWhenOutputPathIsEmpty(t *testing.T) {
 	}
 }
 
-func TestLoadHostConfigRejectsUnknownFields(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "host.json")
+func TestParseHostConfigRejectsUnknownFields(t *testing.T) {
 	content := []byte(`{
   "tls_cert": "cert.pem",
   "tls_key": "key.pem",
   "templates": [{"path": "template.json", "token": "t1"}],
   "unknown": true
 }`)
-	if err := os.WriteFile(path, content, 0o644); err != nil {
-		t.Fatalf("write host config: %v", err)
-	}
-
-	_, err := loadHostConfig(path)
+	_, err := parseHostConfig(content, HostConfig{})
 	if err == nil {
 		t.Fatalf("expected error for unknown field")
 	}
@@ -195,4 +196,95 @@ func writeTemplateFixture(t *testing.T) string {
 		t.Fatalf("write template fixture: %v", err)
 	}
 	return path
+}
+
+func TestServerReloadKeepsLastWorkingConfig(t *testing.T) {
+	fixture := httptest.NewTLSServer(http.NotFoundHandler())
+	defer fixture.Close()
+	pair := fixture.TLS.Certificates[0]
+	key, err := x509.MarshalPKCS8PrivateKey(pair.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	certPath := filepath.Join(dir, "cert.pem")
+	keyPath := filepath.Join(dir, "key.pem")
+	if err := os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Certificate[0]}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := HostConfig{TLSKey: keyPath, Templates: []TemplateConfig{{Tag: "alice", Token: "old", Path: writeTemplateFixture(t)}}}
+	overrides := HostConfig{TLSCert: certPath}
+	path := filepath.Join(dir, "config.json")
+	save := func() {
+		t.Helper()
+		data, err := json.Marshal(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := writeAtomically(path, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save()
+	s := newConfigServer()
+	reload := func() error { return s.reload(path, "", overrides) }
+	if err := reload(); err != nil {
+		t.Fatal(err)
+	}
+	defer s.server.Close()
+	client := fixture.Client()
+	check := func(token string, status int) {
+		t.Helper()
+		url := "https://127.0.0.1:" + strconv.Itoa(s.listener.Addr().(*net.TCPAddr).Port) + "/config?token="
+		resp, err := client.Get(url + token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != status {
+			t.Fatalf("token %s: got %d, want %d", token, resp.StatusCode, status)
+		}
+	}
+	check("old", http.StatusOK)
+	checkRejected := func() {
+		t.Helper()
+		if err := reload(); err == nil {
+			t.Fatal("expected reload error")
+		}
+		check("old", http.StatusOK)
+		check("new", http.StatusNotFound)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	checkRejected()
+	if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	checkRejected()
+	cfg.Templates[0].Token = ""
+	save()
+	checkRejected()
+	cfg.Templates[0].Token = "new"
+	cfg.TLSKey = filepath.Join(dir, "missing-key")
+	save()
+	checkRejected()
+	cfg.TLSKey = keyPath
+	cfg.Port = fixture.Listener.Addr().(*net.TCPAddr).Port
+	save()
+	checkRejected()
+	// The same file should succeed once the requested port becomes available.
+	fixture.Close()
+	if err := reload(); err != nil {
+		t.Fatal(err)
+	}
+	if port := s.listener.Addr().(*net.TCPAddr).Port; port != cfg.Port {
+		t.Fatalf("got port %d, want %d", port, cfg.Port)
+	}
+	check("new", http.StatusOK)
+	check("old", http.StatusNotFound)
 }

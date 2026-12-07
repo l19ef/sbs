@@ -59,7 +59,9 @@ sbs serve config.json --port 443 --tls-cert cert.pem --tls-key key.pem
 }
 ```
 
-On startup, the server prints a URL for each template:
+The server watches the parent directory for filesystem events affecting `config.json`, including atomic replacement by an editor. Valid changes to templates, subscriptions, the port, and TLS paths take effect together. CLI flags keep their precedence on reload. If reading or applying the file fails, the server logs the error, keeps the previous configuration, and retries after one second.
+
+On startup and after a successful reload, the server prints a URL for each template:
 
 ```
 Config server running on https://example.com
