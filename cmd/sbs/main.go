@@ -11,17 +11,16 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
-	"unicode/utf8"
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/spf13/cobra"
@@ -222,25 +221,6 @@ func publicHost(hostname string, port int) string {
 	return host
 }
 
-func (s *configServer) logURLs(cfg *HostConfig, hostname string, listenPort int) {
-	urlHost := publicHost(hostname, listenPort)
-	message := "Config server is listening at https://" + urlHost
-	if s.consoleURL != "" {
-		message += " (web console at " + s.consoleURL + ")"
-	}
-	log.Print(message)
-	maxTagLen := 0
-	for _, tmpl := range cfg.Templates {
-		maxTagLen = max(maxTagLen, utf8.RuneCountInString(tmpl.Tag))
-	}
-	var urls strings.Builder
-	urls.WriteString("URLs:")
-	for _, tmpl := range cfg.Templates {
-		fmt.Fprintf(&urls, "\n  %-*s https://%s/config?token=%s", maxTagLen+1, tmpl.Tag+":", urlHost, url.QueryEscape(tmpl.Token))
-	}
-	log.Print(urls.String())
-}
-
 func newConfigServer() *configServer {
 	s := &configServer{}
 	mux := http.NewServeMux()
@@ -255,15 +235,15 @@ func newConfigServer() *configServer {
 
 // reload is called serially. Requests keep using the published snapshot
 // while the replacement configuration and listener are prepared.
-func (s *configServer) reload(path, hostname string, overrides HostConfig) error {
+func (s *configServer) reload(path, hostname string, overrides HostConfig, reason string) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
-	return s.applyConfig(path, hostname, overrides, data, nil)
+	return s.applyConfig(path, hostname, overrides, data, nil, reason)
 }
 
-func (s *configServer) applyConfig(path, hostname string, overrides HostConfig, data []byte, persist func() error) error {
+func (s *configServer) applyConfig(path, hostname string, overrides HostConfig, data []byte, persist func() error, reason string) error {
 	previous := s.current.Load()
 	cfg, err := parseHostConfig(data, overrides)
 	if err != nil {
@@ -315,7 +295,7 @@ func (s *configServer) applyConfig(path, hostname string, overrides HostConfig, 
 			old.Close()
 		}
 	}
-	s.logURLs(cfg, hostname, s.listener.Addr().(*net.TCPAddr).Port)
+	s.logConfigApplied(previous, next, hostname, reason)
 	return nil
 }
 
@@ -356,12 +336,19 @@ func runServer(path, hostname, tokensFile string, consolePort int, overrides Hos
 		s.consoleURL = "http://" + listener.Addr().String()
 	}
 	s.watcher = watcher
-	if err := s.reload(path, hostname, overrides); err != nil {
+	if err := s.reload(path, hostname, overrides, "process startup"); err != nil {
 		return fmt.Errorf("load %s: %w", path, err)
 	}
 
 	var reloadAt <-chan time.Time
 	var lastError string
+	var triggers []string
+	scheduleReload := func(trigger string) {
+		if !slices.Contains(triggers, trigger) {
+			triggers = append(triggers, trigger)
+		}
+		reloadAt = time.After(50 * time.Millisecond)
+	}
 running:
 	for {
 		select {
@@ -370,34 +357,44 @@ running:
 		case err := <-editorDone:
 			return fmt.Errorf("web console: %w", err)
 		case err := <-s.serveDone:
-			return err
+			return fmt.Errorf("HTTPS listener stopped: %w", err)
 		case <-shutdownCtx.Done():
-			log.Println("shutdown signal received, stopping server")
+			log.Printf("Stopping SBS: %v", context.Cause(shutdownCtx))
 			break running
 		case event, ok := <-watcher.Events:
 			if !ok {
 				return errors.New("config watcher closed")
 			}
-			if event.Name == path || event.Name == s.tokenPath {
-				// Editors can emit several events during a single save.
-				reloadAt = time.After(50 * time.Millisecond)
+			switch event.Name {
+			case path:
+				scheduleReload("config file changed")
+			case s.tokenPath:
+				scheduleReload("token file changed")
 			}
 		case err, ok := <-watcher.Errors:
 			if !ok {
 				return errors.New("config watcher closed")
 			}
 			log.Printf("watch %s: %v", path, err)
-			// Resync in case the OS dropped events.
-			reloadAt = time.After(50 * time.Millisecond)
+			scheduleReload("file watcher resync")
 		case <-reloadAt:
 			reloadAt = nil
-			if err := s.reload(path, hostname, overrides); err != nil {
+			reason := strings.Join(triggers, ", ")
+			if lastError != "" {
+				reason += ", retry"
+			}
+			before := s.current.Load()
+			if err := s.reload(path, hostname, overrides, reason); err != nil {
 				reloadAt = time.After(time.Second)
 				if err.Error() != lastError {
-					log.Printf("reload %s failed, keeping previous config: %v", path, err)
+					log.Printf("Reload of %s failed (%s), keeping previous config and retrying: %v", path, reason, err)
 					lastError = err.Error()
 				}
 			} else {
+				if lastError != "" && before == s.current.Load() {
+					log.Printf("Reload succeeded (%s). Active settings are unchanged.", reason)
+				}
+				triggers = nil
 				lastError = ""
 			}
 		}

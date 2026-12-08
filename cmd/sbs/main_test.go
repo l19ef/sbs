@@ -233,7 +233,7 @@ func TestServerReloadKeepsLastWorkingConfig(t *testing.T) {
 	save()
 	s := newConfigServer()
 	s.tokensFile = filepath.Join(t.TempDir(), "tokens.json")
-	reload := func() error { return s.reload(path, "", overrides) }
+	reload := func() error { return s.reload(path, "", overrides, "config file changed") }
 	if err := reload(); err != nil {
 		t.Fatal(err)
 	}
@@ -276,12 +276,16 @@ func TestServerReloadKeepsLastWorkingConfig(t *testing.T) {
 	generated := s.current.Load().host.Templates[0].Token
 	check(generated, http.StatusOK)
 	check("old", http.StatusNotFound)
+	listener, serving := s.listener, s.serveDone
 	store := s.tokensFile
 	if err := writeAtomically(store, []byte(`{/* manual rotation */ "alice":"custom",}`)); err != nil {
 		t.Fatal(err)
 	}
 	if err := reload(); err != nil {
 		t.Fatal(err)
+	}
+	if s.listener != listener || s.serveDone != serving {
+		t.Fatal("token change replaced the running HTTPS listener")
 	}
 	check("custom", http.StatusOK)
 	check(generated, http.StatusNotFound)

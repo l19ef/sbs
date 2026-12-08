@@ -88,13 +88,14 @@ sbs serve config.json --port 443 --tls-cert cert.pem --tls-key key.pem
 
 The server watches the directories containing the host config and its token file for changes, including atomic replacement by an editor. Valid changes to templates, subscriptions, the port, and TLS paths take effect together. CLI flags keep their precedence on reload. If reading or applying the file fails, the server logs the error, keeps the previous configuration, and retries after one second.
 
-On startup and after a successful reload, the server logs a URL for each template. Each log entry goes to stderr with one local timestamp to millisecond precision. The profile list is a single entry. Timestamps appear gray in a terminal. Set `NO_COLOR=1` to disable color.
+The startup banner includes the process ID and is followed by all client URLs. A live reload logs its source (config file, token file, web console, or watcher resync) and the settings it applied. It prints URLs only for new clients or changed links. A public port change moves the HTTPS listener and updates all links. Other edits keep the listener running. Saving the same settings again is silent. Each log entry goes to stderr with one local timestamp to millisecond precision. The profile list is a single entry. Timestamps appear gray in a terminal. Set `NO_COLOR=1` to disable color.
 
 ```
-2026/12/07 21:10:48.071 Config server is listening at https://example.com (web console at http://127.0.0.1:13873)
+2026/12/07 21:10:48.071 SBS started (PID 42), listening at https://example.com (web console at http://127.0.0.1:13873)
 2026/12/07 21:10:48.072 URLs:
                           Alice: https://example.com/config?token=token-alice
                           Bob:   https://example.com/config?token=K8w2DnR7aZt4uCq6BjX9vGm3sLp5eFh1
+2026/12/07 21:14:08.215 Applied configuration changes (web console save): subscription "Europe" (exclude_protocols)
 ```
 
 An explicit `templates[].token` takes precedence. If omitted, the server looks up the template’s `tag` in its token file. Each missing entry gets a cryptographically random 32-character alphanumeric token, saved atomically with owner-only permissions (0600 on Unix). The same client tag keeps its token across restarts and template reordering.

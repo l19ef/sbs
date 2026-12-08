@@ -223,7 +223,7 @@ func (s *configServer) saveEdit(path, hostname string, overrides HostConfig, req
 		return writeAtomicallyWithMode(dest, updated, stat.Mode().Perm())
 	}
 	// Validation, listener replacement and publication are serialized with fsnotify reloads.
-	err = s.applyConfig(path, hostname, overrides, bytes.Clone(updated), persist)
+	err = s.applyConfig(path, hostname, overrides, bytes.Clone(updated), persist, "web console save")
 	if errors.Is(err, errEditConflict) {
 		return editResult{err: err, status: 409}
 	}
