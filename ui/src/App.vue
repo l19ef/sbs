@@ -27,10 +27,10 @@ import TemplateList from './TemplateList.vue'
 import TemplateEditor from './TemplateEditor.vue'
 import { changes, cleanSource, clone, endpoint, filterLabels, request, subscriptionName } from './config'
 const sections = [
-  { key: 'clients', name: 'Клиенты', icon: UsersRound },
-  { key: 'sources', name: 'Подписки', icon: Radio },
-  { key: 'files', name: 'Шаблоны', icon: FileJson2 },
-  { key: 'settings', name: 'Сервер', icon: Settings2 },
+  { key: 'clients', name: 'Клиенты', icon: UsersRound, description: 'Профили, ссылки и персональные подписки' },
+  { key: 'sources', name: 'Подписки', icon: Radio, description: 'Общие источники прокси и правила исключений' },
+  { key: 'files', name: 'Шаблоны', icon: FileJson2, description: 'JSON-файлы для генерации конфигураций' },
+  { key: 'settings', name: 'Сервер', icon: Settings2, description: 'Порт выдачи конфигов и TLS-сертификаты' },
 ]
 const router = useRouter()
 const route = useRoute()
@@ -171,6 +171,11 @@ function restorePage() {
   nav.value = false
   error.value = ''
   if (!config.value) return
+  if (section.value === 'home') {
+    editor.value = null
+    focusHeading()
+    return
+  }
   const params = route.query
   const parentPath = parentLocation(route).fullPath
   const previous = editor.value
@@ -273,7 +278,7 @@ async function readFile(path, returnTo = null) {
   error.value = ''
   editor.value = {
     kind: 'file',
-    title: 'Редактировать шаблон',
+    title: path,
     path,
     draft: { text: '' },
     initial: JSON.stringify({ text: '' }),
@@ -509,28 +514,24 @@ function submitEditor() {
     <main>
       <header class="topbar">
         <button class="icon mobile" aria-label="Меню" @click="nav = !nav"><PanelLeft /></button>
-        <Folder />
-        Конфигурация
-        <ChevronRight />
-        <b>{{ current.name }}</b>
+        <RouterLink class="home-link" :to="{ name: 'home' }" @click="nav = false">
+          <Folder />
+          Конфигурация
+        </RouterLink>
+        <template v-if="current">
+          <ChevronRight />
+          <b>{{ current.name }}</b>
+        </template>
         <ThemeToggle />
       </header>
       <div class="content">
         <div class="heading">
           <div>
-            <h1 tabindex="-1" ref="heading">{{ current.name }}</h1>
-            <p v-if="!editingSettings">
-              {{
-                onClients
-                  ? 'Шаблоны и подписки для каждого клиента.'
-                  : section === 'files'
-                    ? 'Общие JSON-шаблоны для генерации конфигов клиентов.'
-                    : 'Общие источники прокси для ваших клиентов.'
-              }}
-            </p>
+            <h1 tabindex="-1" ref="heading">{{ current?.name || 'Конфигурация' }}</h1>
+            <p v-if="current && section !== 'settings'">{{ current.description }}</p>
           </div>
           <button
-            v-if="config && !editingSettings && section !== 'settings'"
+            v-if="config && current && section !== 'settings'"
             class="primary"
             @click="router.push(itemLink(section === 'files' ? 'file' : onClients ? 'client' : 'source'))"
           >
@@ -540,7 +541,14 @@ function submitEditor() {
             }}
           </button>
         </div>
-        <div v-if="loadError" class="error" role="alert">
+        <section v-if="section === 'home'" class="section-links" aria-label="Разделы конфигурации">
+          <RouterLink v-for="s in sections" :key="s.key" class="section-link" :to="{ name: s.key }">
+            <component :is="s.icon" aria-hidden="true" />
+            <span><strong>{{ s.name }}</strong><small>{{ s.description }}</small></span>
+            <ChevronRight aria-hidden="true" />
+          </RouterLink>
+        </section>
+        <div v-else-if="loadError" class="error" role="alert">
           {{ loadError }}
           <button @click="load">Обновить</button>
         </div>
@@ -605,8 +613,8 @@ function submitEditor() {
               />
             </div>
           </div>
-          <div class="scroll">
-            <table>
+          <div class="scroll entity-list">
+            <table role="table">
               <thead>
                 <tr>
                   <th>{{ onClients ? 'Клиент' : 'Подписка' }}</th>
@@ -619,7 +627,7 @@ function submitEditor() {
                 <tr v-for="{ item, i, users, filters } in rows" :key="i">
                   <td>
                     <RouterLink class="name-button" :to="itemLink(onClients ? 'client' : 'source', i)">
-                      <span class="avatar">
+                      <span class="avatar" :data-tone="i % 4" aria-hidden="true">
                         <template v-if="onClients">{{ [...item.tag][0]?.toUpperCase() }}</template>
                         <Radio v-else />
                       </span>
@@ -629,7 +637,8 @@ function submitEditor() {
                       </span>
                     </RouterLink>
                   </td>
-                  <td v-if="onClients">
+                  <td v-if="onClients" class="list-field">
+                    <span class="field-caption" aria-hidden="true">Подписки</span>
                     <div class="chips">
                       <template v-for="(s, j) in (item.subscriptions || []).slice(0, 3)" :key="j">
                         <button
@@ -648,7 +657,8 @@ function submitEditor() {
                       <span v-if="!item.subscriptions?.length" class="muted">—</span>
                     </div>
                   </td>
-                  <td v-else>
+                  <td v-else class="list-field">
+                    <span class="field-caption" aria-hidden="true">Клиенты</span>
                     <div class="chips">
                       <button
                         v-for="c in users.slice(0, 3)"
@@ -662,13 +672,15 @@ function submitEditor() {
                       <span v-if="!users.length" class="muted">—</span>
                     </div>
                   </td>
-                  <td v-if="onClients">
+                  <td v-if="onClients" class="list-field">
+                    <span class="field-caption" aria-hidden="true">Шаблон</span>
                     <button class="chip path" @click="router.push(fileLink(item.path.trim()))">
                       <FileJson2 />
                       {{ item.path }}
                     </button>
                   </td>
-                  <td v-else>
+                  <td v-else class="list-field">
+                    <span class="field-caption" aria-hidden="true">Исключения</span>
                     <div class="chips">
                       <span v-for="(label, j) in filters.slice(0, 3)" :key="j" class="chip">
                         {{ label }}
@@ -737,12 +749,23 @@ function submitEditor() {
     v-if="editingDialog"
     :key="editor.kind"
     class="entity-dialog"
+    :class="{ 'template-dialog': editor.kind === 'file' }"
     :title="editor.title"
     :busy="busy"
     @close="dismissEditor"
   >
     <form class="entity-form" @submit.prevent="submitEditor">
-      <div class="editor-scroll" :inert="busy">
+      <template v-if="editor.kind === 'file'">
+        <TemplateEditor
+          v-if="editor.file"
+          :inert="busy"
+          :draft="editor.draft"
+          :clients="editor.file.clients"
+          :exists="editor.file.exists"
+        />
+        <p v-else-if="!editor.failed" class="hint">Загружаем шаблон…</p>
+      </template>
+      <div v-else class="editor-scroll" :inert="busy">
         <fieldset :disabled="busy" class="edit-content">
           <ClientEditor
             v-if="editor.kind === 'client'"
@@ -751,7 +774,7 @@ function submitEditor() {
             :paths="templatePaths"
             @edit-template="router.push(fileLink($event, true))"
           />
-          <section v-else-if="editor.kind === 'registerFile'" class="panel edit-section">
+          <section v-else-if="editor.kind === 'registerFile'" class="fields">
             <label>
               Путь к файлу
               <input v-model="editor.draft.path" required placeholder="templates/shared.json" />
@@ -761,24 +784,12 @@ function submitEditor() {
               рабочего каталога sbs.
             </p>
           </section>
-          <template v-else-if="editor.kind === 'file'">
-            <TemplateEditor
-              v-if="editor.file"
-              :path="editor.path"
-              :draft="editor.draft"
-              :clients="editor.file.clients"
-              :exists="editor.file.exists"
-            />
-            <p v-else-if="!editor.failed">Загружаем шаблон…</p>
-          </template>
-          <section v-else-if="editor.kind === 'source'" class="panel edit-section">
-            <h2>Источник подписки</h2>
-            <SourceEditor
-              :source="editor.draft.source"
-              :clients="clients"
-              :assigned="editor.draft.assigned"
-            />
-          </section>
+          <SourceEditor
+            v-else-if="editor.kind === 'source'"
+            :source="editor.draft.source"
+            :clients="clients"
+            :assigned="editor.draft.assigned"
+          />
         </fieldset>
       </div>
       <EditorActions
@@ -795,7 +806,7 @@ function submitEditor() {
           {
             client: 'Сохранить клиента',
             source: 'Сохранить подписку',
-            file: 'Сохранить шаблон',
+            file: 'Сохранить',
             registerFile: 'Добавить и открыть',
           }[editor.kind]
         }}
@@ -807,7 +818,6 @@ function submitEditor() {
       <input
         :value="editor.link"
         readonly
-        autofocus
         aria-label="Ссылка на конфиг"
         @focus="$event.target.select()"
       />

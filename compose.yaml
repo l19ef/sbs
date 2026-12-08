@@ -11,7 +11,7 @@ services:
       - --hostname
       - "${SBS_HOSTNAME:-}"
       - --console-port
-      - "${SBS_CONSOLE_PORT:-8888}"
+      - "${SBS_CONSOLE_PORT:-13873}"
       - --tokens-file
       - /var/lib/sbs/tokens.json
     volumes:

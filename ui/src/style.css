@@ -225,10 +225,50 @@ nav a.active span {
   padding: 0 clamp(20px, 4vw, 68px);
   font-size: 13px;
 }
+.home-link,
+.section-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: inherit;
+  text-decoration: none;
+}
+.home-link {
+  min-height: 40px;
+}
+.section-link:hover strong {
+  color: var(--accent);
+}
+.section-links {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: 12px;
+  max-width: 56rem;
+}
+.section-link {
+  padding: 18px;
+  gap: 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.section-link > svg {
+  color: var(--muted);
+}
+.section-link > svg:last-child {
+  margin-left: auto;
+  width: 15px;
+}
+.section-link small {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+}
 .theme-toggle {
   margin-left: auto;
   flex-shrink: 0;
 }
+.topbar .home-link,
 .topbar b {
   color: light-dark(#383838, #e5e5e5);
   font-weight: 550;
@@ -364,6 +404,22 @@ td:last-child {
   background: var(--fill);
   color: var(--muted);
 }
+.avatar[data-tone='0'] {
+  background: light-dark(#e1edf8, #213b50);
+  color: light-dark(#325f88, #a4d5ff);
+}
+.avatar[data-tone='1'] {
+  background: light-dark(#def0e7, #213e31);
+  color: light-dark(#27654a, #a2dcba);
+}
+.avatar[data-tone='2'] {
+  background: light-dark(#faecd9, #473621);
+  color: light-dark(#805423, #f3cb90);
+}
+.avatar[data-tone='3'] {
+  background: light-dark(#dcefee, #1d3d40);
+  color: light-dark(#236568, #92dbdc);
+}
 .chips,
 .choices,
 .actions {
@@ -436,6 +492,9 @@ dialog {
   border-radius: 16px;
   color: inherit;
   box-shadow: 0 20px 80px #00000040;
+}
+dialog:focus {
+  outline: none;
 }
 dialog::backdrop {
   background: light-dark(#16161660, #050505b8);
@@ -590,12 +649,14 @@ h1:focus {
   padding: clamp(16px, 2.4vw, 30px);
 }
 .edit-section h2,
+.entity-form .fields > h2,
 .filter-block h3 {
   display: flex;
   align-items: center;
   gap: 9px;
 }
-.edit-section h2 .count {
+.edit-section h2 .count,
+.entity-form h2 .count {
   margin-left: 0;
 }
 .fields,
@@ -666,7 +727,6 @@ h1:focus {
   bottom: 0;
   z-index: 1;
   background: var(--page);
-  border-top: 1px solid var(--line);
   margin-top: 20px;
   padding: 12px 0;
 }
@@ -701,7 +761,8 @@ h1:focus {
   .save-line {
     flex-wrap: wrap;
   }
-  .edit-section .section-head {
+  .edit-section .section-head,
+  .entity-form .section-head {
     flex-wrap: wrap;
     gap: 8px;
   }
@@ -769,6 +830,64 @@ h1:focus {
     width: 96vw;
   }
 }
+.entity-list {
+  container-type: inline-size;
+}
+.field-caption {
+  display: none;
+}
+@container (max-width: 42rem) {
+  .entity-list table,
+  .entity-list tbody {
+    display: block;
+  }
+  .entity-list thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .entity-list tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding: 14px 16px 8px;
+    border-top: 1px solid var(--line);
+  }
+  .entity-list tbody td {
+    display: block;
+    padding: 0;
+    border: 0;
+    min-width: 0;
+  }
+  .entity-list td.list-field {
+    display: grid;
+    grid-template-columns: 6rem minmax(0, 1fr);
+    align-items: baseline;
+    justify-items: start;
+    gap: 8px;
+  }
+  .field-caption {
+    display: inline;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .entity-list .name-button,
+  .entity-list .chip,
+  .entity-list .chips {
+    min-width: 0;
+    max-width: 100%;
+    text-align: start;
+  }
+  .entity-list .actions {
+    gap: 4px;
+  }
+  .entity-list .actions .icon {
+    width: 40px;
+    height: 40px;
+  }
+}
 button.chip {
   border: 0;
   color: var(--accent);
@@ -781,12 +900,6 @@ button.chip:not(.client-chip):hover {
   background: var(--selected);
   text-decoration: underline;
 }
-.template-users {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.6rem;
-}
 .file-link {
   justify-self: start;
 }
@@ -795,10 +908,14 @@ html:has(.entity-dialog[open]) {
   overflow: hidden;
 }
 .entity-dialog[open] {
+  --dialog-gutter: clamp(12px, 2vw, 20px);
   display: flex;
   flex-direction: column;
   width: min(940px, 96vw);
   overflow: hidden;
+}
+.entity-dialog .dialog-head {
+  padding: 8px var(--dialog-gutter);
 }
 .entity-dialog .dialog-head,
 .entity-form .save-bar {
@@ -816,31 +933,129 @@ html:has(.entity-dialog[open]) {
   overflow: auto;
   overscroll-behavior: contain;
   min-height: 0;
-  background: var(--page);
-  padding: clamp(12px, 2vw, 22px);
+  padding: 14px var(--dialog-gutter);
 }
 .editor-scroll .edit-content {
-  gap: 14px;
+  gap: 20px;
+}
+.entity-form .fields {
+  align-content: start;
+  gap: 12px;
 }
 .entity-form .save-bar {
   position: static;
   background: var(--surface);
+  border-top: 1px solid var(--line);
   margin: 0;
-  padding: 12px clamp(12px, 2vw, 22px);
+  padding: 8px var(--dialog-gutter);
 }
 
+.template-dialog[open] {
+  height: 94dvh;
+  max-height: 94dvh;
+}
+.template-dialog .dialog-head,
+.template-dialog .save-bar {
+  padding: 6px 12px;
+}
+.template-dialog .dialog-head h2 {
+  font-size: 15px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.template-dialog .entity-form,
+.template-workspace,
 .template-code {
+  flex: 1;
+  min-height: 0;
   min-width: 0;
+}
+.template-workspace {
+  display: flex;
+  flex-direction: column;
+}
+.template-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.template-tools > button {
+  margin-left: auto;
+}
+.template-clients {
+  position: relative;
+  color: var(--muted);
+  font-size: 13px;
+}
+.template-clients button {
+  color: inherit;
+}
+.client-tip {
+  position: absolute;
+  z-index: 2;
+  top: 100%;
+  inset-inline-start: 0;
+  background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: 6px;
+  padding: 6px 10px;
+  width: max-content;
+  max-width: min(70vw, 26rem);
+  max-height: 30dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.template-code {
   overflow: hidden;
 }
 .template-code:focus-within {
   outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 .template-code .cm-editor {
-  height: clamp(12rem, 45dvh, 36rem);
+  height: 100%;
   outline: none;
+}
+@media (max-width: 640px), (max-height: 480px) and (max-width: 960px) {
+  .entity-dialog[open] {
+    inset: 0;
+    width: 100%;
+    max-width: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  .entity-dialog .entity-form,
+  .entity-dialog .editor-scroll {
+    flex: 1;
+  }
+  .entity-dialog .editor-scroll {
+    padding-block: 10px;
+  }
+  .entity-form .assignment-list {
+    max-height: none;
+    overflow: visible;
+  }
+  .entity-form .save-line {
+    gap: 6px;
+  }
+  .entity-form .draft-state:empty {
+    display: none;
+  }
+  .entity-form input:not([type='checkbox']),
+  .entity-form textarea,
+  .entity-form select {
+    font-size: 16px;
+  }
+  .template-dialog .save-line {
+    flex-wrap: nowrap;
+  }
 }
 .template-code .cm-scroller {
   font:

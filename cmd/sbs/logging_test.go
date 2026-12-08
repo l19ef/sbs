@@ -21,7 +21,7 @@ func TestProfileListIsOneLogEntry(t *testing.T) {
 		wantBanner string
 	}{
 		{false, "", "Config server is listening at https://example.test"},
-		{true, "http://127.0.0.1:8888", "Config server is listening at https://example.test (web console at http://127.0.0.1:8888)"},
+		{true, "http://127.0.0.1:13873", "Config server is listening at https://example.test (web console at http://127.0.0.1:13873)"},
 	} {
 		var buf bytes.Buffer
 		log.SetOutput(timestampWriter{out: &buf, color: tc.color})

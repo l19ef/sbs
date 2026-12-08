@@ -68,7 +68,7 @@ func main() {
 		},
 	}
 
-	serveCmd.Flags().IntVar(&consolePort, "console-port", 8888, "Web console port on 127.0.0.1 (0 disables the console)")
+	serveCmd.Flags().IntVar(&consolePort, "console-port", 13873, "Web console port on 127.0.0.1 (0 disables the console)")
 	serveCmd.Flags().StringVar(&tokensFile, "tokens-file", "", "Token storage path (defaults to the state directory)")
 	serveCmd.Flags().IntVarP(&port, "port", "p", 0, "Port to listen on")
 	serveCmd.Flags().StringVar(&tlsCert, "tls-cert", "", "TLS certificate path")

@@ -30,43 +30,40 @@ function select(tag) {
 async function addPersonal() {
   props.client.subscriptions = [...entries.value, {}]
   await nextTick()
-  personalList.value.querySelector('.personal-source:last-child input[type=url]')?.focus()
+  personalList.value.lastElementChild?.scrollIntoView({ block: 'start' })
 }
 </script>
 <template>
   <div class="client-columns">
-    <section class="panel edit-section">
-      <h2>Параметры клиента</h2>
-      <div class="fields">
-        <label>
-          Имя клиента
-          <input v-model="client.tag" autofocus required placeholder="Например, Алиса" />
-        </label>
-        <label>
-          Файл шаблона
-          <input v-model="client.path" list="known-template-files" required placeholder="template.json" />
-        </label>
-        <datalist id="known-template-files"><option v-for="p in paths" :key="p" :value="p" /></datalist>
-        <button
-          v-if="paths.includes(client.path?.trim())"
-          type="button"
-          class="quiet file-link"
-          @click="$emit('edit-template', client.path.trim())"
-        >
-          Редактировать JSON шаблона
-        </button>
-        <label>
-          Токен
-          <input
-            v-model="client.token"
-            type="password"
-            autocomplete="new-password"
-            placeholder="Автоматический токен"
-          />
-        </label>
-      </div>
+    <section class="fields" aria-label="Параметры клиента">
+      <label>
+        Имя клиента
+        <input v-model="client.tag" required placeholder="Например, Алиса" />
+      </label>
+      <label>
+        Файл шаблона
+        <input v-model="client.path" list="known-template-files" required placeholder="template.json" />
+      </label>
+      <datalist id="known-template-files"><option v-for="p in paths" :key="p" :value="p" /></datalist>
+      <button
+        v-if="paths.includes(client.path?.trim())"
+        type="button"
+        class="quiet file-link"
+        @click="$emit('edit-template', client.path.trim())"
+      >
+        Редактировать JSON шаблона
+      </button>
+      <label>
+        Токен
+        <input
+          v-model="client.token"
+          type="password"
+          autocomplete="new-password"
+          placeholder="Автоматический токен"
+        />
+      </label>
     </section>
-    <section class="panel edit-section">
+    <section class="fields">
       <h2>
         Общие подписки
         <span class="count">
@@ -94,7 +91,7 @@ async function addPersonal() {
       </template>
     </section>
   </div>
-  <section class="panel edit-section">
+  <section class="fields">
     <div class="section-head">
       <h2>
         Персональные подписки

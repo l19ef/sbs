@@ -29,7 +29,7 @@ Start the service, or rebuild and replace it after editing Go or Vue code:
 docker compose up -d --build
 ```
 
-The container appears as `sbs` in `docker ps`. Use `docker compose logs -f sbs` to follow its output. Compose uses the host network, so the public HTTPS port comes from the config and the console stays on `127.0.0.1:8888` for SSH forwarding. On first switching from a native instance, stop that instance before starting Compose on the same ports. The restart policy is `unless-stopped`. On the Linux Docker host, `ss -ltn 'sport = :8888'` shows the loopback listener even though `docker compose ps` shows no published ports in host network mode.
+The container appears as `sbs` in `docker ps`. Use `docker compose logs -f sbs` to follow its output. Compose uses the host network, so the public HTTPS port comes from the config and the console stays on `127.0.0.1:13873` for SSH forwarding. On first switching from a native instance, stop that instance before starting Compose on the same ports. The restart policy is `unless-stopped`. On the Linux Docker host, `ss -ltn 'sport = :13873'` shows the loopback listener even though `docker compose ps` shows no published ports in host network mode.
 
 ## Commands
 
@@ -91,7 +91,7 @@ The server watches the directories containing the host config and its token file
 On startup and after a successful reload, the server logs a URL for each template. Each log entry goes to stderr with one local timestamp to millisecond precision. The profile list is a single entry. Timestamps appear gray in a terminal. Set `NO_COLOR=1` to disable color.
 
 ```
-2026/12/07 21:10:48.071 Config server is listening at https://example.com (web console at http://127.0.0.1:8888)
+2026/12/07 21:10:48.071 Config server is listening at https://example.com (web console at http://127.0.0.1:13873)
 2026/12/07 21:10:48.072 URLs:
                           Alice: https://example.com/config?token=token-alice
                           Bob:   https://example.com/config?token=K8w2DnR7aZt4uCq6BjX9vGm3sLp5eFh1
@@ -101,28 +101,28 @@ An explicit `templates[].token` takes precedence. If omitted, the server looks u
 
 #### Local web console
 
-`sbs serve` starts the web console at `http://127.0.0.1:8888` by default. Use `--console-port 9000` to choose another port or `--console-port 0` to disable the console. Set `--hostname` to the public hostname you want to use in client links.
+`sbs serve` starts the web console at `http://127.0.0.1:13873` by default. Use `--console-port 9000` to choose another port or `--console-port 0` to disable the console. Set `--hostname` to the public hostname you want to use in client links.
 
 ```sh
 sbs serve config.json --hostname vpn.example.com
 ```
 
-Forward the editor port from your workstation and open **http://127.0.0.1:8888** in your browser.
+Forward the editor port from your workstation and open **http://127.0.0.1:13873** in your browser.
 
 ```sh
-ssh -N -L 127.0.0.1:8888:127.0.0.1:8888 user@server
+ssh -N -L 127.0.0.1:13873:127.0.0.1:13873 user@server
 ```
 
 The editor has no login. Anyone with access to this loopback port can read client URLs and change the configuration. Its API and assets are served only on the editor port.
 
 The console follows the device color scheme by default. The sun/moon button in the top bar switches themes and remembers the selection in this browser.
 
-Each console section and editor has a bookmarkable URL. For example, `/#/subscriptions` opens the shared subscriptions list and `/#/clients?client=Alice` opens Alice’s editor. Reloading opens the saved configuration for the same selection. The browser’s Back and Forward buttons navigate between selections.
+The console opens on an overview with links to clients, subscriptions, templates and server settings. Select **Конфигурация** in the top bar to return to it. Each console section and editor has a bookmarkable URL. For example, `/#/subscriptions` opens the shared subscriptions list and `/#/clients?client=Alice` opens Alice’s editor. Reloading opens the saved configuration for the same selection. The browser’s Back and Forward buttons navigate between selections.
 
 - In **Клиенты**, use the pencil, name or avatar to open the client dialog, or add or duplicate a client. Select shared subscriptions and edit personal sources and their filters in that dialog. **Сохранить клиента** applies the whole draft in one save. The link button in the list copies the effective client URL. A duplicate inherits the template and subscriptions and gets its own token. Clients with automatic tokens are identified by tag, so renaming one changes its URL unless you migrate its token first.
 - In **Подписки**, open a shared source with the pencil or create one. Under **Клиенты**, check or uncheck clients and click **Сохранить подписку**. One save updates the source and its tag references in the selected clients’ `subscriptions` lists. The list shows the clients using each source and its exclusion rules. Changes to a shared source apply to all its clients. Renaming it also updates references in the host config. Update named references in external template files separately.
 - Under **Исключения** on a shared or personal source, choose **Настроить** to load the feed, search for individual proxies, or exclude whole protocols, individual protocol variants, countries, or individual US cities. Checked boxes mean **exclude**. The remaining node count combines all filters, including case-sensitive substring rules. The country filter reads a leading flag (such as 🇺🇸) or uppercase country code (such as `US-`) from each node name, even when `emojify` is off.
-- In **Шаблоны**, use the pencil to open a shared file in a dialog with JSON syntax highlighting and line numbers. The editor lists all clients using it, including paths that resolve to the same symlink target. **Форматировать** indents the JSON draft. **Сохранить шаблон** writes the file atomically and takes effect on the next client request. The console checks the JSON object and local outbound/subscription structure without downloading subscriptions. A conflicting file edit requires reloading the template.
+- In **Шаблоны**, use the pencil to open a shared file in a dialog with JSON syntax highlighting and line numbers. Hover over or tap **Клиенты** to see the names of all clients using the file, including paths that resolve to the same symlink target. **Форматировать** indents the JSON draft. **Сохранить** writes the file atomically and takes effect on the next client request. The console checks the JSON object and local outbound/subscription structure without downloading subscriptions. A conflicting file edit requires reloading the template.
 - In **Сервер**, edit the public port and TLS paths. CLI overrides still take precedence.
 
 Saving validates the host configuration, preserves HuJSON comments on untouched fields and atomically replaces the config file. The service user needs write access to the config directory to save edits. If validation or replacement fails, the editor shows the error and the public server keeps the previous configuration. A stale browser edit is rejected if the file changed. Template files are saved in their own directories, which must also be writable to edit them.
