@@ -8,18 +8,7 @@ import { tags } from '@lezer/highlight'
 import { request } from './config'
 const props = defineProps({ draft: Object, clients: Array, exists: Boolean })
 const editorHost = ref(null)
-const showClients = ref(false)
-function toggleClients(event) {
-  event.currentTarget.focus()
-  showClients.value = !showClients.value
-}
-function dismissClients(event) {
-  if (showClients.value) {
-    event.preventDefault()
-    event.stopPropagation()
-    showClients.value = false
-  }
-}
+const visibleClientLimit = 3
 let view
 onMounted(() => {
   view = new EditorView({
@@ -76,19 +65,13 @@ async function format() {
 <template>
   <div class="template-workspace">
     <div class="template-tools">
-      <div v-if="clients.length" class="template-clients">
-        <button
-          type="button"
-          class="quiet"
-          :title="showClients ? undefined : clients.join(', ')"
-          :aria-expanded="showClients"
-          @click="toggleClients"
-          @blur="showClients = false"
-          @keydown.esc="dismissClients"
-        >
-          Клиенты · {{ clients.length }}
-        </button>
-        <span v-if="showClients" class="client-tip">{{ clients.join(', ') }}</span>
+      <div v-if="clients.length" class="chips template-clients" role="group" aria-label="Клиенты шаблона">
+        <span v-for="(name, i) in clients.slice(0, visibleClientLimit)" :key="i" class="chip" :title="name">
+          {{ name }}
+        </span>
+        <small v-if="clients.length > visibleClientLimit" :title="clients.slice(visibleClientLimit).join(', ')">
+          +{{ clients.length - visibleClientLimit }}
+        </small>
       </div>
       <span v-if="!exists" class="hint">Новый файл</span>
       <button type="button" class="quiet" :disabled="formatting" @click="format">Форматировать</button>

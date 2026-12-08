@@ -986,27 +986,19 @@ html:has(.entity-dialog[open]) {
   margin-left: auto;
 }
 .template-clients {
-  position: relative;
-  color: var(--muted);
-  font-size: 13px;
+  min-width: 0;
+  flex-wrap: nowrap;
 }
-.template-clients button {
-  color: inherit;
+.template-clients .chip {
+  display: block;
+  min-width: 0;
+  max-width: 14rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.client-tip {
-  position: absolute;
-  z-index: 2;
-  top: 100%;
-  inset-inline-start: 0;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 6px 10px;
-  width: max-content;
-  max-width: min(70vw, 26rem);
-  max-height: 30dvh;
-  overflow: auto;
-  overflow-wrap: anywhere;
+.template-clients small {
+  flex-shrink: 0;
 }
 .template-code {
   overflow: hidden;
