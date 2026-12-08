@@ -27,7 +27,7 @@ func TestProfileListIsOneLogEntry(t *testing.T) {
 		log.SetOutput(timestampWriter{out: &buf, color: tc.color})
 		server := configServer{consoleURL: tc.consoleURL}
 		server.logURLs(&HostConfig{Templates: []TemplateConfig{
-			{Tag: "Алиса", Token: "a"}, {Tag: "Bob", Token: "b"},
+			{Tag: "Renée", Token: "a"}, {Tag: "Bob", Token: "b"},
 		}}, "example.test", 443)
 		stamp := `\d{4}/\d\d/\d\d \d\d:\d\d:\d\d\.\d{3}`
 		if tc.color {
@@ -39,7 +39,7 @@ func TestProfileListIsOneLogEntry(t *testing.T) {
 			t.Fatalf("unexpected timestamps (color=%v): %q", tc.color, buf.String())
 		}
 		indent := strings.Repeat(" ", 26)
-		if lines[2] != indent+"Алиса: https://example.test/config?token=a" || lines[3] != indent+"Bob:   https://example.test/config?token=b" {
+		if lines[2] != indent+"Renée: https://example.test/config?token=a" || lines[3] != indent+"Bob:   https://example.test/config?token=b" {
 			t.Fatalf("unexpected list indentation: %q", lines[2:])
 		}
 	}
