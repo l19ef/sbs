@@ -66,6 +66,7 @@ button {
   padding: 0.62rem 1rem;
   border: 1px solid var(--control-border);
   border-radius: 8px;
+  corner-shape: squircle;
   color: inherit;
   background: var(--surface);
   cursor: pointer;
@@ -159,6 +160,7 @@ aside {
   background: light-dark(#373737, #454545);
   color: white;
   border-radius: 10px;
+  corner-shape: squircle;
   width: 36px;
   height: 36px;
 }
@@ -176,6 +178,7 @@ nav a {
   align-items: center;
   gap: 0.55rem;
   border-radius: 8px;
+  corner-shape: squircle;
   font-weight: 550;
   text-decoration: none;
   width: 100%;
@@ -251,6 +254,7 @@ nav a.active span {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 12px;
+  corner-shape: squircle;
 }
 .section-link > svg {
   color: var(--muted);
@@ -302,6 +306,7 @@ footer {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 12px;
+  corner-shape: squircle;
   overflow: hidden;
   box-shadow: 0 2px 6px #00000005;
 }
@@ -317,6 +322,7 @@ footer {
   background: var(--fill);
   padding: 2px 8px;
   border-radius: 12px;
+  corner-shape: squircle;
 }
 .search {
   display: flex;
@@ -325,6 +331,7 @@ footer {
   padding: 0 10px;
   border: 1px solid var(--line);
   border-radius: 7px;
+  corner-shape: squircle;
   color: var(--muted);
   background: var(--surface);
 }
@@ -397,6 +404,7 @@ td:last-child {
   display: grid;
   place-items: center;
   border-radius: 10px;
+  corner-shape: squircle;
   width: 35px;
   height: 35px;
   flex: none;
@@ -435,6 +443,7 @@ td:last-child {
   background: var(--fill);
   padding: 3px 7px;
   border-radius: 5px;
+  corner-shape: squircle;
   font-size: 12px;
   overflow-wrap: anywhere;
 }
@@ -490,6 +499,7 @@ dialog {
   padding: 0;
   border: 1px solid var(--line);
   border-radius: 16px;
+  corner-shape: squircle;
   color: inherit;
   box-shadow: 0 20px 80px #00000040;
 }
@@ -524,6 +534,7 @@ textarea {
   width: 100%;
   border: 1px solid var(--control-border);
   border-radius: 7px;
+  corner-shape: squircle;
   padding: 9px 11px;
   background: var(--surface);
   color: inherit;
@@ -565,6 +576,7 @@ textarea {
 .choice {
   padding: 6px 9px;
   border-radius: 6px;
+  corner-shape: squircle;
   border: 1px solid var(--line);
   cursor: pointer;
   overflow-wrap: anywhere;
@@ -588,12 +600,14 @@ textarea {
   padding: 11px 13px;
   background: var(--fill);
   border-radius: 7px;
+  corner-shape: squircle;
 }
 .error {
   background: light-dark(#fff0ef, #472c30);
   color: light-dark(#8d302f, #ffc5bf);
   padding: 10px 12px;
   border-radius: 7px;
+  corner-shape: squircle;
   overflow-wrap: anywhere;
 }
 footer {
@@ -613,6 +627,7 @@ footer {
   align-items: center;
   gap: 8px;
   border-radius: 8px;
+  corner-shape: squircle;
   background: #383838;
   color: white;
   padding: 11px 18px;
